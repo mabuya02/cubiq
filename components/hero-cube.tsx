@@ -187,7 +187,7 @@ function generateScatterTargets(size: number, seed: number): CubieTransform[] {
 function createRobotTargets(unit: number): CubieTransform[] {
   const robotUnit = unit * 0.65;
 
-  return ROBOT_COORDS.map((coords, _index) => ({
+  return ROBOT_COORDS.map((coords) => ({
     tx: coords[0] * robotUnit,
     ty: coords[1] * robotUnit,
     tz: coords[2] * robotUnit,
