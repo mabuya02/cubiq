@@ -39,7 +39,7 @@ const DEMO_FACES = createSolvedCubeFaces();
 
 /* ── Main app ────────────────────────────────────────── */
 
-export function CubePilotApp() {
+export function CubiqApp() {
   const [stage, setStage] = useState<Stage>("start");
   const [faces, setFaces] = useState<FaceCaptureMap>({});
   const [activeScanFace, setActiveScanFace] = useState<FaceKey>("F");
@@ -216,7 +216,7 @@ export function CubePilotApp() {
             <div className="rounded-[2px] bg-[#f3c949]" />
           </div>
           <span className="text-sm font-bold tracking-[0.25em] uppercase text-white/90 group-hover:text-white">
-            CubePilot
+            Cubiq
           </span>
         </button>
 
@@ -267,7 +267,7 @@ export function CubePilotApp() {
                   WebkitTextFillColor: "transparent",
                 }}
               >
-                CubePilot
+                Cubiq
               </h1>
               <p className="mt-3 text-base leading-relaxed text-[#b0ada6]">
                 Point your camera at each face. Colors are auto-detected in
@@ -277,7 +277,8 @@ export function CubePilotApp() {
 
             <button
               type="button"
-              className="btn-shimmer rounded-full px-10 py-4 text-sm font-bold text-[#1a1000] tracking-wide transition hover:scale-105 active:scale-100"
+              className="rounded-full px-10 py-4 text-sm font-bold tracking-wide transition hover:scale-105 active:scale-100"
+              style={{ background: "linear-gradient(135deg, #f3c949, #ffe58a, #f3c949)", color: "#1a1000" }}
               onClick={startScanning}
             >
               Start scanning
@@ -289,7 +290,8 @@ export function CubePilotApp() {
                 (t) => (
                   <span
                     key={t}
-                    className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[0.65rem] font-medium text-[#9a978f] tracking-wide"
+                    className="rounded-full px-3 py-1.5 text-[0.65rem] font-semibold tracking-wide"
+                    style={{ border: "1px solid rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.05)", color: "#c8c5bd" }}
                   >
                     {t}
                   </span>
@@ -401,7 +403,8 @@ export function CubePilotApp() {
               </button>
               <button
                 type="button"
-                className="btn-shimmer rounded-full px-8 py-2.5 text-sm font-bold text-[#1a1000] transition hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
+                className="rounded-full px-8 py-2.5 text-sm font-bold transition hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
+                style={{ background: "linear-gradient(135deg, #f3c949, #ffe58a, #f3c949)", color: "#1a1000" }}
                 disabled={!allDone || isSolving}
                 onClick={solveCube}
               >
@@ -538,7 +541,8 @@ export function CubePilotApp() {
             <div className="flex gap-3">
               <button
                 type="button"
-                className="btn-shimmer rounded-full px-8 py-3 text-sm font-bold text-[#1a1000] transition hover:scale-105"
+                className="rounded-full px-8 py-3 text-sm font-bold transition hover:scale-105"
+                style={{ background: "linear-gradient(135deg, #f3c949, #ffe58a, #f3c949)", color: "#1a1000" }}
                 onClick={startScanning}
               >
                 Scan another cube
@@ -634,7 +638,8 @@ function EditStage({
           <SmallBtn onClick={onRescan}>Rescan</SmallBtn>
           <button
             type="button"
-            className="btn-shimmer rounded-full px-6 py-2.5 text-xs font-bold text-[#1a1000] transition hover:scale-105"
+            className="rounded-full px-6 py-2.5 text-xs font-bold transition hover:scale-105"
+            style={{ background: "linear-gradient(135deg, #f3c949, #ffe58a, #f3c949)", color: "#1a1000" }}
             onClick={onDone}
           >
             Done

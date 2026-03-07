@@ -14,8 +14,12 @@ interface CameraScannerProps {
 
 type CameraStatus = "requesting" | "ready" | "error";
 
-const STABILITY_NEEDED = 3;
-const SAMPLE_MS = 250;
+/** Consecutive matching frames needed to auto-capture */
+const STABILITY_NEEDED = 4;
+/** Milliseconds between samples */
+const SAMPLE_MS = 300;
+/** Warm-up frames to skip after camera starts (lets user position cube) */
+const WARMUP_FRAMES = 6;
 
 export function CameraScanner({
   face,
@@ -29,10 +33,12 @@ export function CameraScanner({
   const [liveColors, setLiveColors] = useState<CubeColor[]>([]);
   const [stability, setStability] = useState(0);
   const [flash, setFlash] = useState(false);
+  const [warmedUp, setWarmedUp] = useState(false);
 
   const prevColorsRef = useRef<string>("");
   const stabilityRef = useRef(0);
   const capturedRef = useRef(false);
+  const warmupCountRef = useRef(0);
 
   // ── Camera lifecycle ──────────────────────────────────
   useEffect(() => {
@@ -76,10 +82,12 @@ export function CameraScanner({
 
     capturedRef.current = false;
     stabilityRef.current = 0;
+    warmupCountRef.current = 0;
     prevColorsRef.current = "";
     setStability(0);
     setLiveColors([]);
     setFlash(false);
+    setWarmedUp(false);
 
     void startCamera();
 
@@ -119,6 +127,29 @@ export function CameraScanner({
 
       setLiveColors(colors);
 
+      // Warm-up: skip the first N frames so the user has time to position cube
+      if (warmupCountRef.current < WARMUP_FRAMES) {
+        warmupCountRef.current += 1;
+        if (warmupCountRef.current >= WARMUP_FRAMES) {
+          setWarmedUp(true);
+        }
+        // Still show live preview, just don't count stability
+        prevColorsRef.current = key;
+        return;
+      }
+
+      // Check if detected colors seem plausible (not a blank surface)
+      // A blank wall/table gives all 9 cells the same color with
+      // no real sticker contrast — reject that.
+      const uniqueColors = new Set(colors).size;
+      if (uniqueColors < 2) {
+        // Uniform surface — reset stability, don't count
+        stabilityRef.current = 0;
+        prevColorsRef.current = key;
+        setStability(0);
+        return;
+      }
+
       if (key === prevColorsRef.current) {
         stabilityRef.current += 1;
       } else {
@@ -144,6 +175,12 @@ export function CameraScanner({
   const pct = Math.min(stability / STABILITY_NEEDED, 1);
   const circumference = 2 * Math.PI * 22;
   const dashOffset = circumference * (1 - pct);
+
+  const statusLabel = !warmedUp
+    ? "Position the cube…"
+    : stability < 2
+      ? face.instruction
+      : "Hold steady…";
 
   return (
     <div className="relative flex flex-col h-full">
@@ -178,47 +215,52 @@ export function CameraScanner({
         </div>
 
         {/* Top bar */}
-        <div className="absolute inset-x-0 top-0 flex items-center justify-between bg-gradient-to-b from-black/70 to-transparent px-4 py-3 text-xs font-semibold tracking-[0.2em] uppercase text-white/80">
+        <div
+          className="absolute inset-x-0 top-0 flex items-center justify-between px-4 py-3 text-xs font-semibold tracking-[0.2em] uppercase"
+          style={{ background: "linear-gradient(to bottom, rgba(0,0,0,0.7), transparent)", color: "rgba(255,255,255,0.85)" }}
+        >
           <span>{face.shortTitle}</span>
           <span>{face.badge}</span>
         </div>
 
         {/* Stability ring — bottom right */}
-        <div className="absolute bottom-3 right-3 flex items-center gap-2">
-          <svg width="52" height="52" viewBox="0 0 52 52" className="drop-shadow-lg">
-            <circle
-              cx="26"
-              cy="26"
-              r="22"
-              fill="rgba(0,0,0,0.55)"
-              stroke="rgba(255,255,255,0.12)"
-              strokeWidth="3"
-            />
-            <circle
-              cx="26"
-              cy="26"
-              r="22"
-              fill="none"
-              stroke={pct >= 1 ? "#3ecf8e" : "#f3c949"}
-              strokeWidth="3"
-              strokeLinecap="round"
-              strokeDasharray={circumference}
-              strokeDashoffset={dashOffset}
-              className="stability-ring"
-              transform="rotate(-90 26 26)"
-            />
-            <text
-              x="26"
-              y="28"
-              textAnchor="middle"
-              fill="white"
-              fontSize="11"
-              fontWeight="600"
-            >
-              {pct >= 1 ? "✓" : `${Math.round(pct * 100)}%`}
-            </text>
-          </svg>
-        </div>
+        {warmedUp && (
+          <div className="absolute bottom-3 right-3 flex items-center gap-2">
+            <svg width="52" height="52" viewBox="0 0 52 52" className="drop-shadow-lg">
+              <circle
+                cx="26"
+                cy="26"
+                r="22"
+                fill="rgba(0,0,0,0.55)"
+                stroke="rgba(255,255,255,0.12)"
+                strokeWidth="3"
+              />
+              <circle
+                cx="26"
+                cy="26"
+                r="22"
+                fill="none"
+                stroke={pct >= 1 ? "#3ecf8e" : "#f3c949"}
+                strokeWidth="3"
+                strokeLinecap="round"
+                strokeDasharray={circumference}
+                strokeDashoffset={dashOffset}
+                className="stability-ring"
+                transform="rotate(-90 26 26)"
+              />
+              <text
+                x="26"
+                y="28"
+                textAnchor="middle"
+                fill="white"
+                fontSize="11"
+                fontWeight="600"
+              >
+                {pct >= 1 ? "✓" : `${Math.round(pct * 100)}%`}
+              </text>
+            </svg>
+          </div>
+        )}
 
         {/* Capture flash */}
         {flash && <div className="capture-flash absolute inset-0 rounded-2xl" />}
@@ -226,16 +268,13 @@ export function CameraScanner({
 
       {/* Bottom info bar */}
       <div className="mt-2 flex items-center justify-between gap-3 px-1">
-        <p className="text-xs text-[#b0ada6] leading-relaxed">
-          {status === "error"
-            ? error
-            : stability < 2
-              ? face.instruction
-              : "Hold steady…"}
+        <p className="text-xs leading-relaxed" style={{ color: "#b0ada6" }}>
+          {status === "error" ? error : statusLabel}
         </p>
         <button
           type="button"
-          className="shrink-0 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[0.65rem] font-semibold text-white/80 transition hover:bg-white/10"
+          className="shrink-0 rounded-full px-3.5 py-1.5 text-[0.65rem] font-semibold transition"
+          style={{ border: "1px solid rgba(255,255,255,0.15)", backgroundColor: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.8)" }}
           onClick={onManualEntry}
         >
           Manual

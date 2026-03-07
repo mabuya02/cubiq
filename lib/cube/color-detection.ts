@@ -19,31 +19,61 @@ interface HsvColor {
   v: number;
 }
 
+/**
+ * Detect the 9 sticker colors from a square canvas region.
+ * Uses a multi-point voting strategy: each cell is sampled at 5 points
+ * (center + 4 offsets) and the majority classification wins.
+ */
 export function detectFaceColors(
   context: CanvasRenderingContext2D,
   squareSize: number,
 ) {
   const stickers: DetectedSticker[] = [];
   const cellSize = squareSize / 3;
-  // Use a generous sample radius — at least 10 % of a cell, min 14 px
-  const sampleRadius = Math.max(14, Math.floor(cellSize * 0.15));
+  const sampleRadius = Math.max(10, Math.floor(cellSize * 0.12));
+
+  // Sample offsets relative to cell center (center + 4 compass points)
+  const offsets = [
+    { dx: 0, dy: 0 },
+    { dx: -sampleRadius, dy: 0 },
+    { dx: sampleRadius, dy: 0 },
+    { dx: 0, dy: -sampleRadius },
+    { dx: 0, dy: sampleRadius },
+  ];
 
   for (let row = 0; row < 3; row += 1) {
     for (let col = 0; col < 3; col += 1) {
-      const centerX = Math.floor(col * cellSize + cellSize / 2);
-      const centerY = Math.floor(row * cellSize + cellSize / 2);
-      const x = Math.max(0, centerX - sampleRadius);
-      const y = Math.max(0, centerY - sampleRadius);
-      const width = Math.min(sampleRadius * 2, squareSize - x);
-      const height = Math.min(sampleRadius * 2, squareSize - y);
-      const sample = context.getImageData(x, y, width, height);
-      const rgb = getMedianRgb(sample.data);
-      const color = classifyRgbColor(rgb);
+      const cx = Math.floor(col * cellSize + cellSize / 2);
+      const cy = Math.floor(row * cellSize + cellSize / 2);
+
+      // Gather votes from multiple sample points
+      const votes: CubeColor[] = [];
+      let totalR = 0, totalG = 0, totalB = 0;
+
+      for (const { dx, dy } of offsets) {
+        const sx = clamp(cx + dx, sampleRadius, squareSize - sampleRadius);
+        const sy = clamp(cy + dy, sampleRadius, squareSize - sampleRadius);
+        const r = Math.max(4, Math.floor(sampleRadius * 0.6));
+        const data = context.getImageData(sx - r, sy - r, r * 2, r * 2);
+        const rgb = getMedianRgb(data.data);
+        totalR += rgb.r;
+        totalG += rgb.g;
+        totalB += rgb.b;
+        votes.push(classifyRgbColor(rgb));
+      }
+
+      // Majority vote
+      const color = majorityVote(votes);
+      const avgRgb: RgbColor = {
+        r: Math.round(totalR / offsets.length),
+        g: Math.round(totalG / offsets.length),
+        b: Math.round(totalB / offsets.length),
+      };
 
       stickers.push({
         color,
-        rgb,
-        hex: rgbToHex(rgb),
+        rgb: avgRgb,
+        hex: rgbToHex(avgRgb),
       });
     }
   }
@@ -51,17 +81,37 @@ export function detectFaceColors(
   return stickers;
 }
 
+function majorityVote(votes: CubeColor[]): CubeColor {
+  const counts: Partial<Record<CubeColor, number>> = {};
+  for (const v of votes) {
+    counts[v] = (counts[v] ?? 0) + 1;
+  }
+  let best: CubeColor = votes[0];
+  let bestCount = 0;
+  for (const [color, count] of Object.entries(counts) as Array<[CubeColor, number]>) {
+    if (count > bestCount) {
+      bestCount = count;
+      best = color;
+    }
+  }
+  return best;
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.max(min, Math.min(max, value));
+}
+
 export function classifyRgbColor(rgb: RgbColor): CubeColor {
   const hsv = rgbToHsv(rgb);
 
-  // ----- Fast-path: achromatic → white -----
-  if (hsv.s < 0.16 && hsv.v > 0.6) {
+  // ---- Achromatic fast path → white ----
+  if (hsv.s < 0.15 && hsv.v > 0.55) {
     return "white";
   }
 
-  // ----- Fast-path: very dark → treat as black (closest by value) -----
-  if (hsv.v < 0.18) {
-    return "blue"; // darkest reference colour
+  // ---- Very dark → closest by value ----
+  if (hsv.v < 0.15) {
+    return "blue";
   }
 
   let bestColor: CubeColor = "white";
@@ -74,28 +124,35 @@ export function classifyRgbColor(rgb: RgbColor): CubeColor {
     const saturationDistance = Math.abs(hsv.s - meta.saturation);
     const valueDistance = Math.abs(hsv.v - meta.value);
 
-    // Heavier white penalty ensures saturated colours never match white
-    const whitePenalty = color === "white" ? hsv.s * 3.2 : 0;
+    // Strong white penalty for saturated samples
+    const whitePenalty = color === "white" ? hsv.s * 3.5 : 0;
 
-    // Extra yellow-vs-white discrimination
+    // Yellow boost when clearly saturated and in yellow hue range
     const yellowBoost =
-      color === "yellow" && hsv.s > 0.4 && hsv.h >= 38 && hsv.h <= 68
+      color === "yellow" && hsv.s > 0.35 && hsv.h >= 35 && hsv.h <= 70
+        ? -0.10
+        : 0;
+
+    // Red lives near 0/360 — boost when appropriate
+    const redBoost =
+      color === "red" && (hsv.h <= 20 || hsv.h >= 335) && hsv.s > 0.4
         ? -0.08
         : 0;
 
-    // Red wraps around 0/360 — give it a slight bonus when hue is in range
-    const redBoost =
-      color === "red" && (hsv.h <= 18 || hsv.h >= 340) && hsv.s > 0.45
+    // Orange boost to separate from red
+    const orangeBoost =
+      color === "orange" && hsv.h >= 12 && hsv.h <= 38 && hsv.s > 0.5
         ? -0.06
         : 0;
 
     const score =
-      hueDistance * 0.66 +
-      saturationDistance * 0.2 +
-      valueDistance * 0.14 +
+      hueDistance * 0.64 +
+      saturationDistance * 0.20 +
+      valueDistance * 0.16 +
       whitePenalty +
       yellowBoost +
-      redBoost;
+      redBoost +
+      orangeBoost;
 
     if (score < bestScore) {
       bestScore = score;
@@ -113,12 +170,10 @@ export function rgbToHex(rgb: RgbColor) {
 }
 
 /**
- * Median-of-channels instead of mean — much more robust against
- * edge bleed and specular highlights on glossy stickers.
+ * Median per channel — robust against specular highlights and edge bleed.
  */
 function getMedianRgb(data: Uint8ClampedArray): RgbColor {
   const pixels = data.length / 4;
-
   if (pixels <= 1) {
     return { r: data[0], g: data[1], b: data[2] };
   }
@@ -169,7 +224,6 @@ function rgbToHsv(rgb: RgbColor): HsvColor {
   }
 
   hue = Math.round(hue * 60);
-
   if (hue < 0) {
     hue += 360;
   }

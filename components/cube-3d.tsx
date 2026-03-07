@@ -1,5 +1,7 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
+
 import { CUBE_COLOR_META } from "@/lib/cube/constants";
 import type { CubeColor, FaceColorMap, FaceKey } from "@/lib/cube/types";
 
@@ -30,14 +32,15 @@ function faceTransform(face: FaceKey, half: number): string {
   }
 }
 
-const VIEW_ROTATION: Record<FaceKey | "idle", string> = {
-  idle: "rotateX(-30deg) rotateY(45deg)",
-  F: "rotateX(-15deg) rotateY(20deg)",
-  R: "rotateX(-15deg) rotateY(-70deg)",
-  B: "rotateX(-15deg) rotateY(-160deg)",
-  L: "rotateX(-15deg) rotateY(-250deg)",
-  U: "rotateX(75deg) rotateY(-340deg)",
-  D: "rotateX(-105deg) rotateY(-340deg)",
+/* Base rotation angles (degrees) for each view */
+const BASE: Record<FaceKey | "idle", { x: number; y: number }> = {
+  idle: { x: -30, y: 45 },
+  F: { x: -15, y: 20 },
+  R: { x: -15, y: -70 },
+  B: { x: -15, y: -160 },
+  L: { x: -15, y: -250 },
+  U: { x: 75, y: -340 },
+  D: { x: -105, y: -340 },
 };
 
 const FACE_GLOW: Record<FaceKey, string> = {
@@ -45,7 +48,7 @@ const FACE_GLOW: Record<FaceKey, string> = {
   R: "0 0 30px rgba(216,74,74,0.4)",
   B: "0 0 30px rgba(58,110,216,0.4)",
   L: "0 0 30px rgba(239,142,57,0.4)",
-  U: "0 0 30px rgba(246,242,233,0.3)",
+  U: "0 0 30px rgba(246,242,233,0.25)",
   D: "0 0 30px rgba(243,201,73,0.4)",
 };
 
@@ -57,12 +60,51 @@ export function Cube3D({
   onFaceClick,
 }: Cube3DProps) {
   const half = size / 2;
-  const rotation = activeFace
-    ? VIEW_ROTATION[activeFace]
-    : VIEW_ROTATION.idle;
   const gap = Math.max(2, Math.round(size * 0.025));
   const pad = Math.max(5, Math.round(size * 0.045));
   const stickerRadius = Math.max(3, Math.round(size * 0.03));
+
+  /* ── Drag-to-rotate ─────────────────────────────── */
+  const [drag, setDrag] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const pointerRef = useRef({ down: false, startX: 0, startY: 0, baseX: 0, baseY: 0 });
+
+  // Reset drag offset when the active face changes
+  useEffect(() => {
+    setDrag({ x: 0, y: 0 });
+  }, [activeFace]);
+
+  function onPointerDown(e: React.PointerEvent) {
+    pointerRef.current = {
+      down: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      baseX: drag.x,
+      baseY: drag.y,
+    };
+    setIsDragging(true);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  }
+
+  function onPointerMove(e: React.PointerEvent) {
+    if (!pointerRef.current.down) return;
+    const dx = e.clientX - pointerRef.current.startX;
+    const dy = e.clientY - pointerRef.current.startY;
+    setDrag({
+      x: pointerRef.current.baseX - dy * 0.4,
+      y: pointerRef.current.baseY + dx * 0.4,
+    });
+  }
+
+  function onPointerUp() {
+    pointerRef.current.down = false;
+    setIsDragging(false);
+  }
+
+  const base = activeFace ? BASE[activeFace] : BASE.idle;
+  const rx = base.x + drag.x;
+  const ry = base.y + drag.y;
+  const rotation = `rotateX(${rx}deg) rotateY(${ry}deg)`;
 
   return (
     <div
@@ -74,7 +116,14 @@ export function Cube3D({
         justifyContent: "center",
         width: size * 1.7,
         height: size * 1.7,
+        cursor: isDragging ? "grabbing" : "grab",
+        touchAction: "none",
+        userSelect: "none",
       }}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
     >
       <div
         style={{
@@ -83,7 +132,9 @@ export function Cube3D({
           height: size,
           transformStyle: "preserve-3d",
           transform: rotation,
-          transition: "transform 0.9s cubic-bezier(0.33, 1, 0.68, 1)",
+          transition: isDragging
+            ? "none"
+            : "transform 0.9s cubic-bezier(0.33, 1, 0.68, 1)",
         }}
       >
         {ALL_FACES.map((face) => {
@@ -95,7 +146,13 @@ export function Cube3D({
               key={face}
               role={onFaceClick ? "button" : undefined}
               tabIndex={onFaceClick ? 0 : undefined}
-              onClick={() => onFaceClick?.(face)}
+              onClick={(e) => {
+                // Only fire click if not dragging
+                if (Math.abs(drag.x) < 3 && Math.abs(drag.y) < 3) {
+                  onFaceClick?.(face);
+                }
+                e.stopPropagation();
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") onFaceClick?.(face);
               }}
@@ -114,7 +171,7 @@ export function Cube3D({
                 padding: pad,
                 gap,
                 boxShadow: isActive ? FACE_GLOW[face] : "none",
-                cursor: onFaceClick ? "pointer" : "default",
+                cursor: onFaceClick ? "pointer" : "inherit",
                 transition: "box-shadow 0.4s ease",
               }}
             >

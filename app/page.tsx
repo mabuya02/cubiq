@@ -1,5 +1,5 @@
-import { CubePilotApp } from "@/components/cube-pilot-app";
+import { CubiqApp } from "@/components/cubiq-app";
 
 export default function Home() {
-  return <CubePilotApp />;
+  return <CubiqApp />;
 }
