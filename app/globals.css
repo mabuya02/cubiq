@@ -5,6 +5,21 @@
   --foreground: #f0eeea;
   --surface: rgba(255, 255, 255, 0.06);
   --accent: #f3c949;
+  --ui-accent-strong: #cfd6e2;
+  --ui-accent-mid: #7d8798;
+  --ui-accent-deep: #424854;
+  --ui-gradient: linear-gradient(
+    135deg,
+    var(--ui-accent-deep) 0%,
+    #606979 48%,
+    var(--ui-accent-strong) 100%
+  );
+  --ui-gradient-soft: linear-gradient(
+    90deg,
+    #4d5563 0%,
+    var(--ui-accent-mid) 55%,
+    #aab3c1 100%
+  );
 
   /* Rubik's palette */
   --cube-white: #f6f2e9;
@@ -39,7 +54,7 @@ body {
 }
 
 ::selection {
-  background: rgba(243, 201, 73, 0.4);
+  background: rgba(125, 135, 152, 0.4);
   color: #ffffff;
 }
 
@@ -56,11 +71,11 @@ img {
 
 .rubik-glow {
   background:
-    radial-gradient(ellipse at 10% 20%, rgba(239, 142, 57, 0.12) 0%, transparent 50%),
-    radial-gradient(ellipse at 90% 15%, rgba(58, 110, 216, 0.12) 0%, transparent 50%),
-    radial-gradient(ellipse at 85% 85%, rgba(56, 168, 108, 0.10) 0%, transparent 50%),
-    radial-gradient(ellipse at 15% 80%, rgba(216, 74, 74, 0.10) 0%, transparent 50%),
-    radial-gradient(ellipse at 50% 50%, rgba(243, 201, 73, 0.06) 0%, transparent 60%);
+    radial-gradient(ellipse at 10% 20%, rgba(96, 105, 121, 0.15) 0%, transparent 50%),
+    radial-gradient(ellipse at 90% 15%, rgba(66, 72, 84, 0.16) 0%, transparent 50%),
+    radial-gradient(ellipse at 85% 85%, rgba(168, 176, 192, 0.08) 0%, transparent 52%),
+    radial-gradient(ellipse at 15% 80%, rgba(82, 90, 105, 0.11) 0%, transparent 50%),
+    radial-gradient(ellipse at 50% 50%, rgba(207, 214, 226, 0.04) 0%, transparent 60%);
 }
 
 .rubik-grid {
@@ -108,6 +123,26 @@ img {
   transition: width 0.35s ease;
 }
 
+.ui-accent-fill {
+  background: var(--ui-gradient);
+  box-shadow:
+    0 18px 40px rgba(10, 10, 15, 0.3),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+.ui-accent-text {
+  background-image: var(--ui-gradient);
+  background-clip: text;
+  color: transparent;
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.ui-accent-progress {
+  background: var(--ui-gradient-soft);
+}
+
 /* ── Rubik's gradient border ─────────────────────────── */
 
 .rubik-border {
@@ -119,14 +154,7 @@ img {
   inset: 0;
   border-radius: inherit;
   padding: 1px;
-  background: linear-gradient(
-    135deg,
-    var(--cube-red),
-    var(--cube-orange),
-    var(--cube-yellow),
-    var(--cube-green),
-    var(--cube-blue)
-  );
+  background: var(--ui-gradient);
   mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
   mask-composite: exclude;
   pointer-events: none;
@@ -143,11 +171,104 @@ img {
   background-size: 200% 100%;
   background-image: linear-gradient(
     110deg,
-    var(--cube-yellow) 0%,
-    #ffe58a 25%,
-    var(--cube-yellow) 50%,
-    #ffe58a 75%,
-    var(--cube-yellow) 100%
+    var(--ui-accent-deep) 0%,
+    #566071 25%,
+    var(--ui-accent-mid) 45%,
+    var(--ui-accent-strong) 60%,
+    #566071 100%
   );
-  animation: shimmer 3s ease-in-out infinite;
+  animation: shimmer 3s linear infinite;
+}
+
+/* ── Hero cube (start screen) ────────────────────────── */
+
+@keyframes hero-rotate {
+  0%   { transform: rotateX(-25deg) rotateY(0deg); }
+  25%  { transform: rotateX(-32deg) rotateY(90deg); }
+  50%  { transform: rotateX(-25deg) rotateY(180deg); }
+  75%  { transform: rotateX(-32deg) rotateY(270deg); }
+  100% { transform: rotateX(-25deg) rotateY(360deg); }
+}
+
+@keyframes hero-float {
+  0%, 100% { transform: translateY(0); }
+  50%      { transform: translateY(-10px); }
+}
+
+@keyframes hero-glow-pulse {
+  0%, 100% { opacity: 0.35; transform: scale(1); }
+  50%      { opacity: 0.7;  transform: scale(1.08); }
+}
+
+.hero-cube-outer {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  animation: hero-float 6s ease-in-out infinite;
+  transform-style: preserve-3d;
+}
+
+.hero-cube-glow {
+  position: absolute;
+  inset: -30%;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at center,
+    rgba(207, 214, 226, 0.08) 0%,
+    rgba(125, 135, 152, 0.06) 35%,
+    rgba(66, 72, 84, 0.05) 55%,
+    transparent 70%
+  );
+  animation: hero-glow-pulse 5s ease-in-out infinite;
+  pointer-events: none;
+}
+
+.hero-cube-wrapper {
+  perspective: 1200px;
+  perspective-origin: center center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform-style: preserve-3d;
+}
+
+.hero-cube-scene {
+  position: relative;
+  transform-style: preserve-3d;
+  animation: hero-rotate 22s linear infinite;
+}
+
+.hero-cubie {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.hero-cubie-face {
+  position: absolute;
+  backface-visibility: hidden;
+}
+
+/* ── Entrance fade-up for text elements ──────────────── */
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hero-fade-in {
+  animation: fade-up 1s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-fade-up {
+  animation: fade-up 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
 }

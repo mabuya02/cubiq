@@ -5,6 +5,7 @@ import { type ReactNode, useCallback, useState, useTransition } from "react";
 import { CameraScanner } from "@/components/camera-scanner";
 import { Cube3D } from "@/components/cube-3d";
 import { CubeFaceGrid } from "@/components/cube-face-grid";
+import { HeroCube } from "@/components/hero-cube";
 import {
   CUBE_COLOR_META,
   FACE_LABELS,
@@ -13,7 +14,6 @@ import {
 import { cn } from "@/lib/cn";
 import {
   createManualFaceDraft,
-  createSolvedCubeFaces,
   describeMove,
   getCapturedColorFaces,
   getCompletedFaceCount,
@@ -35,7 +35,6 @@ import type {
 
 type Stage = "start" | "scan" | "review" | "edit" | "solve" | "done";
 
-const DEMO_FACES = createSolvedCubeFaces();
 
 /* ── Main app ────────────────────────────────────────── */
 
@@ -255,17 +254,14 @@ export function CubiqApp() {
         {/* ── START ─────────────────────────────────── */}
         {stage === "start" && (
           <div className="flex h-full flex-col items-center justify-center gap-8">
-            <Cube3D faces={DEMO_FACES} size={200} />
+            <HeroCube size={200} />
 
-            <div className="text-center max-w-md">
+            <div
+              className="text-center max-w-md hero-fade-in"
+              style={{ animationDelay: "1.6s" }}
+            >
               <h1
-                className="text-4xl font-extrabold tracking-tight sm:text-5xl"
-                style={{
-                  background:
-                    "linear-gradient(135deg, #d84a4a, #ef8e39, #f3c949, #38a86c, #3a6ed8)",
-                  WebkitBackgroundClip: "text",
-                  WebkitTextFillColor: "transparent",
-                }}
+                className="ui-accent-text text-4xl font-extrabold tracking-tight sm:text-5xl"
               >
                 Cubiq
               </h1>
@@ -277,8 +273,8 @@ export function CubiqApp() {
 
             <button
               type="button"
-              className="rounded-full px-10 py-4 text-sm font-bold tracking-wide transition hover:scale-105 active:scale-100"
-              style={{ background: "linear-gradient(135deg, #f3c949, #ffe58a, #f3c949)", color: "#1a1000" }}
+              className="ui-accent-fill hero-fade-in rounded-full px-10 py-4 text-sm font-bold tracking-wide transition hover:scale-105 active:scale-100"
+              style={{ animationDelay: "2.0s" }}
               onClick={startScanning}
             >
               Start scanning
@@ -287,11 +283,16 @@ export function CubiqApp() {
             {/* Feature chips */}
             <div className="flex flex-wrap justify-center gap-2 max-w-sm">
               {["Auto-capture", "Color correction", "Step-by-step solve"].map(
-                (t) => (
+                (t, i) => (
                   <span
                     key={t}
-                    className="rounded-full px-3 py-1.5 text-[0.65rem] font-semibold tracking-wide"
-                    style={{ border: "1px solid rgba(255,255,255,0.12)", backgroundColor: "rgba(255,255,255,0.05)", color: "#c8c5bd" }}
+                    className="hero-fade-in rounded-full px-3 py-1.5 text-[0.65rem] font-semibold tracking-wide"
+                    style={{
+                      border: "1px solid rgba(255,255,255,0.12)",
+                      backgroundColor: "rgba(255,255,255,0.05)",
+                      color: "#c8c5bd",
+                      animationDelay: `${2.3 + i * 0.12}s`,
+                    }}
                   >
                     {t}
                   </span>
@@ -403,8 +404,7 @@ export function CubiqApp() {
               </button>
               <button
                 type="button"
-                className="rounded-full px-8 py-2.5 text-sm font-bold transition hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
-                style={{ background: "linear-gradient(135deg, #f3c949, #ffe58a, #f3c949)", color: "#1a1000" }}
+                className="ui-accent-fill rounded-full px-8 py-2.5 text-sm font-bold transition hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
                 disabled={!allDone || isSolving}
                 onClick={solveCube}
               >
@@ -454,11 +454,9 @@ export function CubiqApp() {
                 style={{ backgroundColor: "rgba(255,255,255,0.08)" }}
               >
                 <div
-                  className="progress-fill h-full rounded-full"
+                  className="progress-fill ui-accent-progress h-full rounded-full"
                   style={{
                     width: `${progressPct}%`,
-                    background:
-                      "linear-gradient(90deg, #d84a4a, #ef8e39, #f3c949, #38a86c, #3a6ed8)",
                   }}
                 />
               </div>
@@ -523,13 +521,7 @@ export function CubiqApp() {
           <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
             <Cube3D faces={colorFaces} size={200} />
             <h2
-              className="text-4xl font-extrabold tracking-tight sm:text-5xl"
-              style={{
-                background:
-                  "linear-gradient(135deg, #38a86c, #f3c949, #ef8e39)",
-                WebkitBackgroundClip: "text",
-                WebkitTextFillColor: "transparent",
-              }}
+              className="ui-accent-text text-4xl font-extrabold tracking-tight sm:text-5xl"
             >
               {moves.length === 0 ? "Already solved!" : "Cube solved!"}
             </h2>
@@ -541,8 +533,7 @@ export function CubiqApp() {
             <div className="flex gap-3">
               <button
                 type="button"
-                className="rounded-full px-8 py-3 text-sm font-bold transition hover:scale-105"
-                style={{ background: "linear-gradient(135deg, #f3c949, #ffe58a, #f3c949)", color: "#1a1000" }}
+                className="ui-accent-fill rounded-full px-8 py-3 text-sm font-bold transition hover:scale-105"
                 onClick={startScanning}
               >
                 Scan another cube
@@ -638,8 +629,7 @@ function EditStage({
           <SmallBtn onClick={onRescan}>Rescan</SmallBtn>
           <button
             type="button"
-            className="rounded-full px-6 py-2.5 text-xs font-bold transition hover:scale-105"
-            style={{ background: "linear-gradient(135deg, #f3c949, #ffe58a, #f3c949)", color: "#1a1000" }}
+            className="ui-accent-fill rounded-full px-6 py-2.5 text-xs font-bold transition hover:scale-105"
             onClick={onDone}
           >
             Done
