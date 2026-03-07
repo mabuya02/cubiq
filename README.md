@@ -72,7 +72,3 @@ Open [http://localhost:3000](http://localhost:3000) — for best results, use a 
 4. Open a Pull Request
 
 ---
-
-## 📄 License
-
-This project is private. All rights reserved.
