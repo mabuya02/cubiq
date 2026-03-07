@@ -20,6 +20,7 @@ declare module "cubejs" {
     asString(): string;
     clone(): Cube;
     isSolved(): boolean;
+    move(algorithm: string): Cube;
     solve(maxDepth?: number): string;
     cornerParity(): number;
     edgeParity(): number;

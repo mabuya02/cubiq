@@ -16,7 +16,9 @@ import {
 } from "@/lib/cube/constants";
 import { cn } from "@/lib/cn";
 import {
+  applyMoves,
   createManualFaceDraft,
+  createSolvedCubeFaces,
   describeMove,
   getCapturedColorFaces,
   getCubeColorCounts,
@@ -40,6 +42,8 @@ import { cubeColors, faceKeys } from "@/lib/cube/types";
 /* ── Stages ──────────────────────────────────────────── */
 
 type Stage = "start" | "scan" | "review" | "edit" | "solve" | "done";
+const EDITABLE_STICKER_SEQUENCE = [0, 1, 2, 3, 5, 6, 7, 8] as const;
+const DEMO_SCRAMBLE = ["R", "U", "R'", "U'", "F2", "L", "D'", "B2"] as const;
 
 const SESSION_STORAGE_KEY = "cubiq:session:v1";
 
@@ -78,6 +82,32 @@ function isFaceKey(value: unknown): value is FaceKey {
 
 function clamp(value: number, min: number, max: number) {
   return Math.min(Math.max(value, min), max);
+}
+
+function getNextEditableStickerIndex(currentIndex: number) {
+  const currentPosition = EDITABLE_STICKER_SEQUENCE.indexOf(
+    currentIndex as (typeof EDITABLE_STICKER_SEQUENCE)[number],
+  );
+
+  if (currentPosition === -1) {
+    return EDITABLE_STICKER_SEQUENCE[0];
+  }
+
+  return EDITABLE_STICKER_SEQUENCE[
+    Math.min(currentPosition + 1, EDITABLE_STICKER_SEQUENCE.length - 1)
+  ];
+}
+
+function getFirstReviewStickerIndex(stickers?: StickerDetection[]) {
+  if (!stickers?.length) {
+    return EDITABLE_STICKER_SEQUENCE[0];
+  }
+
+  const uncertainIndex = stickers.findIndex(
+    (sticker, index) => index !== 4 && sticker.confidence < 0.65,
+  );
+
+  return uncertainIndex === -1 ? EDITABLE_STICKER_SEQUENCE[0] : uncertainIndex;
 }
 
 function getPersistableFaces(faces: FaceCaptureMap): FaceCaptureMap {
@@ -359,6 +389,25 @@ export function CubiqApp() {
     setStage("edit");
   }
 
+  function loadDemoCube() {
+    const solvedFaces = createSolvedCubeFaces();
+    const scrambledFaces = applyMoves(solvedFaces, [...DEMO_SCRAMBLE]);
+    const demoFaces = Object.fromEntries(
+      faceKeys.map((face) => [face, { colors: scrambledFaces[face] } satisfies FaceCapture]),
+    ) as FaceCaptureMap;
+
+    setFaces(demoFaces);
+    setActiveScanFace("F");
+    setEditFace("F");
+    setEditIndex(0);
+    setSolveResult(null);
+    setSolveMsg(null);
+    setSolveErrors([]);
+    setGuideIndex(0);
+    setManualMode(false);
+    setStage("review");
+  }
+
   const handleCapture = useCallback(
     (colors: CubeColor[], imageDataUrl?: string, stickers?: StickerDetection[]) => {
       setFaces((prev) => {
@@ -366,6 +415,18 @@ export function CubiqApp() {
           ...prev,
           [activeScanFace]: { colors, imageDataUrl, stickers },
         };
+        const needsReview =
+          stickers?.some((sticker, index) => index !== 4 && sticker.confidence < 0.65) ??
+          false;
+
+        if (needsReview) {
+          setEditFace(activeScanFace);
+          setEditIndex(getFirstReviewStickerIndex(stickers));
+          setManualMode(false);
+          setStage("edit");
+          return nextFaces;
+        }
+
         const nextFace =
           getNextScanFace(nextFaces, activeScanFace) ??
           getNextScanFace(nextFaces);
@@ -438,6 +499,7 @@ export function CubiqApp() {
         colors: replaceStickerColor(capture.colors, editIndex, color),
       },
     }));
+    setEditIndex(getNextEditableStickerIndex(editIndex));
   }
 
   function rotateEditFace(dir: "cw" | "ccw") {
@@ -590,8 +652,17 @@ export function CubiqApp() {
               Start capture
             </button>
 
+            <button
+              type="button"
+              className="hero-fade-in w-full max-w-[17rem] rounded-full border border-white/15 bg-white/5 px-10 py-4 text-sm font-bold tracking-wide text-white/85 transition hover:bg-white/10 hover:text-white sm:w-auto"
+              style={{ animationDelay: "2.15s" }}
+              onClick={loadDemoCube}
+            >
+              Load demo cube
+            </button>
+
             {/* Feature chips */}
-            <div className="flex max-w-[22rem] flex-wrap justify-center gap-2 sm:max-w-sm">
+            {/* <div className="flex max-w-[22rem] flex-wrap justify-center gap-2 sm:max-w-sm">
               {["Photo capture", "Color correction", "Step-by-step solve"].map(
                 (t, i) => (
                   <span
@@ -608,7 +679,7 @@ export function CubiqApp() {
                   </span>
                 ),
               )}
-            </div>
+            </div> */}
           </div>
         )}
 
@@ -698,6 +769,7 @@ export function CubiqApp() {
             selectedIndex={editIndex}
             onSelectIndex={setEditIndex}
             onChangeColor={updateEditSticker}
+            onRotateFace={rotateEditFace}
             onDone={acceptEdit}
             allFaces={colorFaces}
             imageDataUrl={faces[editFace]?.imageDataUrl}
@@ -843,6 +915,7 @@ function EditStage({
   selectedIndex,
   onSelectIndex,
   onChangeColor,
+  onRotateFace,
   onDone,
   allFaces,
   imageDataUrl,
@@ -852,6 +925,7 @@ function EditStage({
   selectedIndex: number;
   onSelectIndex: (i: number) => void;
   onChangeColor: (c: CubeColor) => void;
+  onRotateFace: (dir: "cw" | "ccw") => void;
   onDone: () => void;
   allFaces: Partial<Record<FaceKey, CubeColor[]>>;
   imageDataUrl?: string;
@@ -900,6 +974,10 @@ function EditStage({
             Center sticker should be <strong className="text-white/90">{expectedMeta.label}</strong>
           </span>
         </div>
+
+        <p className="max-w-[20rem] text-center text-[11px] leading-relaxed text-white/45">
+          If a face is turned the wrong way, rotate it here instead of recoloring every sticker.
+        </p>
 
         {imageDataUrl && (
           <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/30">
@@ -965,6 +1043,12 @@ function EditStage({
 
         {/* Action row */}
         <div className="flex flex-wrap items-center justify-center gap-2">
+          <SmallBtn onClick={() => onRotateFace("ccw")}>
+            Rotate left
+          </SmallBtn>
+          <SmallBtn onClick={() => onRotateFace("cw")}>
+            Rotate right
+          </SmallBtn>
           <button
             type="button"
             className="ui-accent-fill rounded-full px-6 py-2.5 text-xs font-bold transition hover:scale-105 disabled:opacity-50"

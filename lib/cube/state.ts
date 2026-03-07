@@ -1,3 +1,5 @@
+import Cube from "cubejs";
+
 import {
   CUBE_COLOR_META,
   DEFAULT_FACE_COLOR_BY_FACE,
@@ -15,19 +17,13 @@ import type {
 
 const CLOCKWISE_ROTATION = [6, 3, 0, 7, 4, 1, 8, 5, 2];
 const COUNTER_CLOCKWISE_ROTATION = [2, 5, 8, 1, 4, 7, 0, 3, 6];
-
-/**
- * Defines how edges rotate when a face is turned clockwise.
- * Each entry maps: [adjacentFace, [index0, index1, index2]]
- * The indices are the stickers that touch the rotating face.
- */
-const EDGE_CYCLES: Record<FaceKey, Array<[FaceKey, [number, number, number]]>> = {
-  U: [["B", [2, 1, 0]], ["R", [2, 1, 0]], ["F", [2, 1, 0]], ["L", [2, 1, 0]]],
-  D: [["F", [6, 7, 8]], ["R", [6, 7, 8]], ["B", [6, 7, 8]], ["L", [6, 7, 8]]],
-  F: [["U", [6, 7, 8]], ["R", [0, 3, 6]], ["D", [2, 1, 0]], ["L", [8, 5, 2]]],
-  B: [["U", [2, 1, 0]], ["L", [0, 3, 6]], ["D", [6, 7, 8]], ["R", [8, 5, 2]]],
-  R: [["U", [8, 5, 2]], ["B", [0, 3, 6]], ["D", [8, 5, 2]], ["F", [8, 5, 2]]],
-  L: [["U", [0, 3, 6]], ["F", [0, 3, 6]], ["D", [0, 3, 6]], ["B", [8, 5, 2]]],
+const FACE_COLOR_BY_SOLVER_FACE: Record<FaceKey, CubeColor> = {
+  U: DEFAULT_FACE_COLOR_BY_FACE.U,
+  R: DEFAULT_FACE_COLOR_BY_FACE.R,
+  F: DEFAULT_FACE_COLOR_BY_FACE.F,
+  D: DEFAULT_FACE_COLOR_BY_FACE.D,
+  L: DEFAULT_FACE_COLOR_BY_FACE.L,
+  B: DEFAULT_FACE_COLOR_BY_FACE.B,
 };
 
 /**
@@ -38,58 +34,11 @@ export function applyMove(
   faces: Record<FaceKey, CubeColor[]>,
   move: string
 ): Record<FaceKey, CubeColor[]> {
-  const faceKey = move.charAt(0) as FaceKey;
-  const modifier = move.slice(1);
-
-  if (!faceKeys.includes(faceKey)) {
+  if (!move.trim()) {
     return faces;
   }
 
-  // Determine number of clockwise quarter turns
-  let turns = 1;
-  if (modifier === "'") turns = 3; // counter-clockwise = 3 clockwise
-  if (modifier === "2") turns = 2;
-
-  const result = { ...faces };
-  for (const key of faceKeys) {
-    result[key] = [...faces[key]];
-  }
-
-  for (let t = 0; t < turns; t++) {
-    // Rotate the face itself
-    result[faceKey] = rotateFaceColors(result[faceKey], "cw");
-
-    // Rotate the edges
-    const cycle = EDGE_CYCLES[faceKey];
-    const temp: CubeColor[] = [];
-
-    // Store the first edge (will be overwritten)
-    const [firstFace, firstIndices] = cycle[0];
-    for (const idx of firstIndices) {
-      temp.push(result[firstFace][idx]);
-    }
-
-    // Shift edges: 0 <- 3, 3 <- 2, 2 <- 1
-    for (let i = 0; i < cycle.length - 1; i++) {
-      const [toFace, toIndices] = cycle[i];
-      const [fromFace, fromIndices] = cycle[i + 1];
-      const newColors = [...result[toFace]];
-      for (let j = 0; j < 3; j++) {
-        newColors[toIndices[j]] = result[fromFace][fromIndices[j]];
-      }
-      result[toFace] = newColors;
-    }
-
-    // Last edge gets the saved first
-    const [lastFace, lastIndices] = cycle[cycle.length - 1];
-    const newColors = [...result[lastFace]];
-    for (let j = 0; j < 3; j++) {
-      newColors[lastIndices[j]] = temp[j];
-    }
-    result[lastFace] = newColors;
-  }
-
-  return result;
+  return applyMoves(faces, [move]);
 }
 
 /**
@@ -99,7 +48,22 @@ export function applyMoves(
   faces: Record<FaceKey, CubeColor[]>,
   moves: string[]
 ): Record<FaceKey, CubeColor[]> {
-  return moves.reduce((state, move) => applyMove(state, move), faces);
+  if (moves.length === 0) {
+    return Object.fromEntries(
+      faceKeys.map((face) => [face, faces[face].slice()]),
+    ) as Record<FaceKey, CubeColor[]>;
+  }
+
+  const { errors, faceletString } = buildFaceletString(faces);
+
+  if (errors.length > 0) {
+    return faces;
+  }
+
+  const cube = Cube.fromString(faceletString);
+  cube.move(moves.join(" "));
+
+  return parseFaceletString(cube.asString());
 }
 
 export function createManualFaceDraft(face: FaceKey, existing?: CubeColor[]) {
@@ -240,6 +204,25 @@ export function buildFaceletString(faces: Record<FaceKey, CubeColor[]>) {
     errors,
     faceletString,
   };
+}
+
+function parseFaceletString(faceletString: string): Record<FaceKey, CubeColor[]> {
+  const stickers = faceletString.split("");
+
+  return Object.fromEntries(
+    SOLVER_FACE_ORDER.map((face, faceIndex) => {
+      const start = faceIndex * 9;
+      const colors = stickers.slice(start, start + 9).map((sticker) => {
+        if (!faceKeys.includes(sticker as FaceKey)) {
+          throw new Error(`Unknown facelet sticker "${sticker}"`);
+        }
+
+        return FACE_COLOR_BY_SOLVER_FACE[sticker as FaceKey];
+      });
+
+      return [face, colors];
+    }),
+  ) as Record<FaceKey, CubeColor[]>;
 }
 
 export function describeMove(move: string) {
