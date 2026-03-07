@@ -50,7 +50,7 @@ export function applyMove(
   if (modifier === "'") turns = 3; // counter-clockwise = 3 clockwise
   if (modifier === "2") turns = 2;
 
-  let result = { ...faces };
+  const result = { ...faces };
   for (const key of faceKeys) {
     result[key] = [...faces[key]];
   }

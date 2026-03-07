@@ -5,6 +5,19 @@ import { useRef, useState } from "react";
 import { CUBE_COLOR_META, DEFAULT_FACE_COLOR_BY_FACE } from "@/lib/cube/constants";
 import type { CubeColor, FaceColorMap, FaceKey } from "@/lib/cube/types";
 
+/**
+ * Index mapping to align 3D cube display with the edit grid view.
+ * Maps visual grid position (0-8) to data index.
+ */
+const FACE_INDEX_MAP: Record<FaceKey, number[]> = {
+  F: [0, 1, 2, 3, 4, 5, 6, 7, 8], // No change
+  R: [2, 5, 8, 1, 4, 7, 0, 3, 6], // Rotate 90° CW
+  B: [8, 7, 6, 5, 4, 3, 2, 1, 0], // Rotate 180°
+  L: [6, 3, 0, 7, 4, 1, 8, 5, 2], // Rotate 90° CCW
+  U: [0, 1, 2, 3, 4, 5, 6, 7, 8], // No change
+  D: [0, 1, 2, 3, 4, 5, 6, 7, 8], // No change
+};
+
 interface Cube3DProps {
   faces: FaceColorMap;
   activeFace?: FaceKey | null;
@@ -26,9 +39,9 @@ function faceTransform(face: FaceKey, half: number): string {
     case "L":
       return `rotateY(-90deg) translateZ(${half}px)`;
     case "U":
-      return `rotateX(90deg) translateZ(${half}px)`;
+      return `rotateX(90deg) translateZ(${half}px) rotateZ(180deg)`;
     case "D":
-      return `rotateX(-90deg) translateZ(${half}px)`;
+      return `rotateX(-90deg) translateZ(${half}px) rotateZ(180deg)`;
   }
 }
 
@@ -39,8 +52,8 @@ const BASE: Record<FaceKey | "idle", { x: number; y: number }> = {
   R: { x: -15, y: -70 },
   B: { x: -15, y: -160 },
   L: { x: -15, y: -250 },
-  U: { x: 75, y: -340 },
-  D: { x: -105, y: -340 },
+  U: { x: -75, y: 20 },
+  D: { x: 75, y: 20 },
 };
 
 const FACE_GLOW: Record<FaceKey, string> = {
@@ -170,15 +183,17 @@ export function Cube3D({
                 transition: "box-shadow 0.4s ease",
               }}
             >
-              {Array.from({ length: 9 }, (_, i) => {
-                const color: CubeColor | undefined = colors?.[i];
+              {Array.from({ length: 9 }, (_, visualIndex) => {
+                const indexMap = FACE_INDEX_MAP[face];
+                const dataIndex = indexMap[visualIndex];
+                const color: CubeColor | undefined = colors?.[dataIndex];
                 // Always show the center color (index 4) even if face not yet filled
-                const displayColor = color ?? (i === 4 ? DEFAULT_FACE_COLOR_BY_FACE[face] : undefined);
+                const displayColor = color ?? (dataIndex === 4 ? DEFAULT_FACE_COLOR_BY_FACE[face] : undefined);
                 const meta = displayColor ? CUBE_COLOR_META[displayColor] : null;
 
                 return (
                   <div
-                    key={i}
+                    key={visualIndex}
                     style={{
                       borderRadius: stickerRadius,
                       border: meta

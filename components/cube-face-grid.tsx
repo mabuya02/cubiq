@@ -13,7 +13,7 @@ const FACE_INDEX_MAP: Record<FaceKey, number[]> = {
   B: [8, 7, 6, 5, 4, 3, 2, 1, 0], // Rotate 180°
   L: [6, 3, 0, 7, 4, 1, 8, 5, 2], // Rotate 90° CCW
   U: [0, 1, 2, 3, 4, 5, 6, 7, 8], // No change
-  D: [6, 7, 8, 3, 4, 5, 0, 1, 2], // Flip vertically
+  D: [0, 1, 2, 3, 4, 5, 6, 7, 8], // No change
 };
 
 interface CubeFaceGridProps {

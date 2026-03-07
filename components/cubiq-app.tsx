@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { type ReactNode, useCallback, useState, useTransition } from "react";
+import { type ReactNode, useCallback, useEffect, useState, useTransition } from "react";
 
 import { AnimatedCube3D } from "@/components/animated-cube-3d";
 import { CameraScanner } from "@/components/camera-scanner";
@@ -35,11 +35,209 @@ import type {
   SolveSuccess,
   StickerDetection,
 } from "@/lib/cube/types";
-import { cubeColors } from "@/lib/cube/types";
+import { cubeColors, faceKeys } from "@/lib/cube/types";
 
 /* ── Stages ──────────────────────────────────────────── */
 
 type Stage = "start" | "scan" | "review" | "edit" | "solve" | "done";
+
+const SESSION_STORAGE_KEY = "cubiq:session:v1";
+
+interface PersistedCubiqSession {
+  version: 1;
+  stage: Stage;
+  faces: FaceCaptureMap;
+  activeScanFace: FaceKey;
+  editFace: FaceKey;
+  editIndex: number;
+  solveResult: SolveSuccess | null;
+  solveMsg: string | null;
+  solveErrors: string[];
+  guideIndex: number;
+  manualMode: boolean;
+}
+
+function isStage(value: unknown): value is Stage {
+  return (
+    value === "start" ||
+    value === "scan" ||
+    value === "review" ||
+    value === "edit" ||
+    value === "solve" ||
+    value === "done"
+  );
+}
+
+function isCubeColor(value: unknown): value is CubeColor {
+  return cubeColors.includes(value as CubeColor);
+}
+
+function isFaceKey(value: unknown): value is FaceKey {
+  return faceKeys.includes(value as FaceKey);
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(Math.max(value, min), max);
+}
+
+function getPersistableFaces(faces: FaceCaptureMap): FaceCaptureMap {
+  return Object.fromEntries(
+    faceKeys.flatMap((face) => {
+      const colors = faces[face]?.colors;
+      if (!colors || colors.length !== 9) {
+        return [];
+      }
+
+      return [[face, { colors: colors.slice() } satisfies FaceCapture]];
+    }),
+  ) as FaceCaptureMap;
+}
+
+function parsePersistedFaces(value: unknown): FaceCaptureMap {
+  if (!value || typeof value !== "object") {
+    return {};
+  }
+
+  return Object.fromEntries(
+    faceKeys.flatMap((face) => {
+      const capture = (value as Record<string, unknown>)[face];
+
+      if (!capture || typeof capture !== "object") {
+        return [];
+      }
+
+      const colors = (capture as Record<string, unknown>).colors;
+      if (
+        !Array.isArray(colors) ||
+        colors.length !== 9 ||
+        !colors.every(isCubeColor)
+      ) {
+        return [];
+      }
+
+      return [[face, { colors: colors.slice() } satisfies FaceCapture]];
+    }),
+  ) as FaceCaptureMap;
+}
+
+function parseSolveResult(value: unknown): SolveSuccess | null {
+  if (!value || typeof value !== "object") {
+    return null;
+  }
+
+  const result = value as Record<string, unknown>;
+  if (
+    result.ok !== true ||
+    typeof result.faceletString !== "string" ||
+    !Array.isArray(result.moves) ||
+    !result.moves.every((move) => typeof move === "string")
+  ) {
+    return null;
+  }
+
+  return {
+    ok: true,
+    faceletString: result.faceletString,
+    moves: result.moves,
+  };
+}
+
+function getFirstStoredFace(faces: FaceCaptureMap): FaceKey {
+  return faceKeys.find((face) => faces[face]?.colors.length === 9) ?? "F";
+}
+
+function hasPersistedSessionData(session: PersistedCubiqSession) {
+  return (
+    Object.keys(session.faces).length > 0 ||
+    session.stage !== "start" ||
+    session.solveResult !== null ||
+    session.solveMsg !== null ||
+    session.solveErrors.length > 0
+  );
+}
+
+function restoreSession(raw: string): PersistedCubiqSession | null {
+  const parsed = JSON.parse(raw) as Record<string, unknown>;
+
+  if (parsed.version !== 1) {
+    return null;
+  }
+
+  const faces = parsePersistedFaces(parsed.faces);
+  const colorFaces = getCapturedColorFaces(faces);
+  const allDone = isCompleteFaceMap(colorFaces);
+  const fallbackActiveScanFace = getNextScanFace(faces) ?? "F";
+  const activeScanFace = isFaceKey(parsed.activeScanFace)
+    ? parsed.activeScanFace
+    : fallbackActiveScanFace;
+  const editFace =
+    isFaceKey(parsed.editFace) && faces[parsed.editFace]
+      ? parsed.editFace
+      : getFirstStoredFace(faces);
+  const editIndex =
+    typeof parsed.editIndex === "number" && Number.isFinite(parsed.editIndex)
+      ? clamp(Math.floor(parsed.editIndex), 0, 8)
+      : 0;
+  const solveResult = parseSolveResult(parsed.solveResult);
+  const solveMsg = typeof parsed.solveMsg === "string" ? parsed.solveMsg : null;
+  const solveErrors = Array.isArray(parsed.solveErrors)
+    ? parsed.solveErrors.filter(
+        (error): error is string => typeof error === "string",
+      )
+    : [];
+  const guideIndex = solveResult
+    ? clamp(
+        typeof parsed.guideIndex === "number" && Number.isFinite(parsed.guideIndex)
+          ? Math.floor(parsed.guideIndex)
+          : 0,
+        0,
+        Math.max(solveResult.moves.length - 1, 0),
+      )
+    : 0;
+  const manualMode = typeof parsed.manualMode === "boolean"
+    ? parsed.manualMode
+    : false;
+
+  let stage: Stage;
+  if (!Object.keys(faces).length) {
+    stage = "start";
+  } else if (!isStage(parsed.stage)) {
+    stage = allDone ? "review" : "scan";
+  } else {
+    switch (parsed.stage) {
+      case "start":
+        stage = allDone ? "review" : "scan";
+        break;
+      case "scan":
+        stage = "scan";
+        break;
+      case "edit":
+        stage = faces[editFace] ? "edit" : allDone ? "review" : "scan";
+        break;
+      case "review":
+        stage = allDone ? "review" : "scan";
+        break;
+      case "solve":
+      case "done":
+        stage = allDone && solveResult ? parsed.stage : allDone ? "review" : "scan";
+        break;
+    }
+  }
+
+  return {
+    version: 1,
+    stage,
+    faces,
+    activeScanFace,
+    editFace,
+    editIndex,
+    solveResult,
+    solveMsg,
+    solveErrors,
+    guideIndex,
+    manualMode,
+  };
+}
 
 
 /* ── Main app ────────────────────────────────────────── */
@@ -56,6 +254,7 @@ export function CubiqApp() {
   const [isSolving, setIsSolving] = useState(false);
   const [guideIndex, setGuideIndex] = useState(0);
   const [manualMode, setManualMode] = useState(false);
+  const [hasRestoredSession, setHasRestoredSession] = useState(false);
   const [, startTransition] = useTransition();
 
   const colorFaces = getCapturedColorFaces(faces);
@@ -66,6 +265,81 @@ export function CubiqApp() {
     moves.length === 0
       ? 100
       : Math.round(((guideIndex + 1) / moves.length) * 100);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(SESSION_STORAGE_KEY);
+
+      if (!raw) {
+        return;
+      }
+
+      const restored = restoreSession(raw);
+
+      if (!restored) {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+        return;
+      }
+
+      setStage(restored.stage);
+      setFaces(restored.faces);
+      setActiveScanFace(restored.activeScanFace);
+      setEditFace(restored.editFace);
+      setEditIndex(restored.editIndex);
+      setSolveResult(restored.solveResult);
+      setSolveMsg(restored.solveMsg);
+      setSolveErrors(restored.solveErrors);
+      setGuideIndex(restored.guideIndex);
+      setManualMode(restored.manualMode);
+    } catch {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    } finally {
+      setHasRestoredSession(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hasRestoredSession) {
+      return;
+    }
+
+    const session: PersistedCubiqSession = {
+      version: 1,
+      stage,
+      faces: getPersistableFaces(faces),
+      activeScanFace,
+      editFace,
+      editIndex,
+      solveResult,
+      solveMsg,
+      solveErrors,
+      guideIndex,
+      manualMode,
+    };
+
+    try {
+      if (!hasPersistedSessionData(session)) {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+        return;
+      }
+
+      window.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    } catch {
+      window.localStorage.removeItem(SESSION_STORAGE_KEY);
+    }
+  }, [
+    activeScanFace,
+    editFace,
+    editIndex,
+    faces,
+    guideIndex,
+    hasRestoredSession,
+    manualMode,
+    solveErrors,
+    solveMsg,
+    solveResult,
+    stage,
+  ]);
 
   /* ── Handlers ────────────────────────────────────── */
 
@@ -211,15 +485,25 @@ export function CubiqApp() {
   }
 
   function resetAll() {
+    window.localStorage.removeItem(SESSION_STORAGE_KEY);
     setStage("start");
     setFaces({});
+    setActiveScanFace("F");
+    setEditFace("F");
+    setEditIndex(0);
     setSolveResult(null);
     setSolveMsg(null);
     setSolveErrors([]);
+    setIsSolving(false);
     setGuideIndex(0);
+    setManualMode(false);
   }
 
   /* ── Render ──────────────────────────────────────── */
+
+  if (!hasRestoredSession) {
+    return <main className="flex min-h-[100dvh] flex-col overflow-hidden rubik-glow rubik-grid" />;
+  }
 
   return (
     <main className="flex min-h-[100dvh] flex-col overflow-hidden rubik-glow rubik-grid">
@@ -801,13 +1085,13 @@ function ReviewStage({
       )}
 
       <div className="flex flex-wrap justify-center gap-3">
-        <button
+        {/* <button
           type="button"
           className="rounded-full border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-semibold text-white/80 transition hover:bg-white/10"
           onClick={onRescanAll}
         >
           Rescan all
-        </button>
+        </button> */}
         <button
           type="button"
           className="ui-accent-fill rounded-full px-8 py-2.5 text-sm font-bold transition hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"

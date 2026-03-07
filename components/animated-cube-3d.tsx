@@ -31,9 +31,9 @@ function faceTransform(face: FaceKey, half: number): string {
     case "L":
       return `rotateY(-90deg) translateZ(${half}px)`;
     case "U":
-      return `rotateX(90deg) translateZ(${half}px)`;
+      return `rotateX(90deg) translateZ(${half}px) rotateZ(180deg)`;
     case "D":
-      return `rotateX(-90deg) translateZ(${half}px)`;
+      return `rotateX(-90deg) translateZ(${half}px) rotateZ(180deg)`;
   }
 }
 
