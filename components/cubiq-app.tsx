@@ -790,6 +790,16 @@ export function CubiqApp() {
             onDone={acceptEdit}
             allFaces={colorFaces}
             imageDataUrl={faces[editFace]?.imageDataUrl}
+            capturedFaces={faces}
+            onSwitchFace={(f: FaceKey) => {
+              // Ensure the target face has a draft if not yet captured
+              if (!faces[f]) {
+                const draft: FaceCapture = { colors: createManualFaceDraft(f) };
+                setFaces((prev) => ({ ...prev, [f]: draft }));
+              }
+              setEditFace(f);
+              setEditIndex(0);
+            }}
           />
         )}
 
@@ -801,7 +811,6 @@ export function CubiqApp() {
             currentMove={currentMove}
             guideIndex={guideIndex}
             progressPct={progressPct}
-            onSelectMove={setGuideIndex}
             onPrevious={() => setGuideIndex((index) => Math.max(0, index - 1))}
             onNext={() => {
               if (guideIndex >= moves.length - 1) {
@@ -864,6 +873,8 @@ function EditStage({
   onDone,
   allFaces,
   imageDataUrl,
+  capturedFaces,
+  onSwitchFace,
 }: {
   face: FaceKey;
   colors?: CubeColor[];
@@ -874,6 +885,8 @@ function EditStage({
   onDone: () => void;
   allFaces: Partial<Record<FaceKey, CubeColor[]>>;
   imageDataUrl?: string;
+  capturedFaces: FaceCaptureMap;
+  onSwitchFace: (face: FaceKey) => void;
 }) {
   const [isExiting, setIsExiting] = useState(false);
   const expectedCenterColor = DEFAULT_FACE_COLOR_BY_FACE[face];
@@ -908,6 +921,42 @@ function EditStage({
         <p className="text-sm font-bold tracking-[0.2em] uppercase text-[#b0ada6]">
           Editing — {FACE_LABELS[face]}
         </p>
+
+        {/* Face navigation pills */}
+        <div className="flex gap-1.5">
+          {SCAN_FACE_ORDER.map((f) => {
+            const isCurrent = f.key === face;
+            const isDone = !!capturedFaces[f.key]?.colors?.length;
+            const faceMeta = CUBE_COLOR_META[DEFAULT_FACE_COLOR_BY_FACE[f.key]];
+            return (
+              <button
+                key={f.key}
+                type="button"
+                className={cn(
+                  "rounded-full px-2.5 py-1 text-[0.6rem] sm:text-[0.65rem] font-bold uppercase tracking-wider transition-all",
+                  isCurrent
+                    ? "scale-105"
+                    : isDone
+                      ? "hover:bg-white/10 cursor-pointer"
+                      : "opacity-40 cursor-default",
+                )}
+                style={{
+                  color: isCurrent ? faceMeta.ink : isDone ? "rgba(255,255,255,0.7)" : "rgba(255,255,255,0.35)",
+                  backgroundColor: isCurrent ? faceMeta.fill : isDone ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.03)",
+                  border: `1px solid ${isCurrent ? faceMeta.border : isDone ? "rgba(255,255,255,0.12)" : "rgba(255,255,255,0.06)"}`,
+                }}
+                onClick={() => {
+                  if (!isCurrent && (isDone || f.key === face)) {
+                    onSwitchFace(f.key);
+                  }
+                }}
+                disabled={!isDone && !isCurrent}
+              >
+                {f.shortTitle}
+              </button>
+            );
+          })}
+        </div>
 
         {/* Center color hint */}
         <div className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-xs text-white/70">
@@ -1017,7 +1066,6 @@ function SolveStage({
   currentMove,
   guideIndex,
   progressPct,
-  onSelectMove,
   onPrevious,
   onNext,
 }: {
@@ -1026,7 +1074,6 @@ function SolveStage({
   currentMove: string | undefined;
   guideIndex: number;
   progressPct: number;
-  onSelectMove: (index: number) => void;
   onPrevious: () => void;
   onNext: () => void;
 }) {
@@ -1034,231 +1081,160 @@ function SolveStage({
   const doneMoves = guideIndex;
   const remainingMoves = Math.max(moves.length - guideIndex - 1, 0);
   const isLastMove = guideIndex >= moves.length - 1;
+  const [replayKey, setReplayKey] = useState(0);
 
   return (
-    <div className="stage-enter flex min-h-full w-full items-start justify-center py-4 sm:py-8">
-      <div className="w-full max-w-6xl space-y-4 sm:space-y-6">
-        <div className="grid gap-4 lg:grid-cols-[minmax(0,1.08fr)_minmax(320px,0.92fr)] xl:gap-6">
-          <section
-            className="relative overflow-hidden rounded-[30px] border border-white/10 p-4 sm:p-6"
+    <div className="stage-enter flex min-h-full w-full items-center justify-center py-2 sm:py-4 lg:py-6">
+      <div className="w-full max-w-4xl">
+        <section
+          className="relative overflow-hidden rounded-[20px] sm:rounded-[30px] border border-white/10"
+          style={{
+            background:
+              "radial-gradient(circle at 20% 12%, rgba(243,201,73,0.10), rgba(10,12,19,0.97) 50%), linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02))",
+            boxShadow: "0 32px 70px rgba(0, 0, 0, 0.28)",
+          }}
+        >
+          {/* Accent top line */}
+          <div
+            className="absolute inset-x-0 top-0 h-px"
             style={{
-              background:
-                "radial-gradient(circle at 30% 18%, rgba(243,201,73,0.16), rgba(10,12,19,0.96) 48%), linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02))",
-              boxShadow: "0 32px 70px rgba(0, 0, 0, 0.28)",
+              background: `linear-gradient(90deg, transparent, ${moveMeta.accent.fill}, transparent)`,
             }}
-          >
-            <div className="relative flex h-full flex-col gap-5">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <p className="text-[0.68rem] font-bold uppercase tracking-[0.34em] text-white/45">
-                    Live Layer Turn
-                  </p>
-                  <p className="mt-2 max-w-sm text-sm leading-relaxed text-white/70">
-                    The highlighted slice rotates the same way you would turn it by hand. Drag the cube to inspect any angle.
-                  </p>
-                </div>
-                <div
-                  className="rounded-full px-3 py-1.5 text-xs font-bold uppercase tracking-[0.22em]"
-                  style={{
-                    color: moveMeta.accent.ink,
-                    backgroundColor: `${moveMeta.accent.fill}e6`,
-                    border: `1px solid ${moveMeta.accent.border}`,
-                  }}
-                >
-                  {moveMeta.faceLabel} layer · {moveMeta.turnShort}
-                </div>
-              </div>
+          />
 
-              <div className="flex flex-1 items-center justify-center">
-                <AnimatedCube3D
-                  initialFaces={colorFaces}
-                  moves={moves}
-                  currentMoveIndex={guideIndex}
-                  size={190}
-                />
-              </div>
-
-              <div className="grid gap-2 sm:grid-cols-3">
-                {[
-                  { label: "Layer", value: moveMeta.faceLabel },
-                  { label: "Turn", value: moveMeta.turnShort },
-                  { label: "Remaining", value: String(remainingMoves) },
-                ].map((item) => (
-                  <div
-                    key={item.label}
-                    className="rounded-[22px] border border-white/8 bg-black/20 px-4 py-3"
-                  >
-                    <p className="text-[0.62rem] font-bold uppercase tracking-[0.28em] text-white/35">
-                      {item.label}
-                    </p>
-                    <p className="mt-2 text-lg font-semibold text-white">
-                      {item.value}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          <section
-            className="relative overflow-hidden rounded-[30px] border border-white/10 p-5 sm:p-6"
-            style={{
-              background:
-                "linear-gradient(180deg, rgba(255,255,255,0.06), rgba(255,255,255,0.02))",
-              boxShadow: "0 28px 64px rgba(0, 0, 0, 0.24)",
-            }}
-          >
+          {/* Progress bar at top */}
+          <div className="h-1 bg-white/[0.06]">
             <div
-              className="absolute inset-x-0 top-0 h-px"
+              className="h-full transition-[width] duration-500"
               style={{
-                background: `linear-gradient(90deg, transparent, ${moveMeta.accent.fill}, transparent)`,
+                width: `${progressPct}%`,
+                background: `linear-gradient(90deg, ${moveMeta.accent.border}, ${moveMeta.accent.fill})`,
               }}
             />
+          </div>
 
-            <div className="relative flex h-full flex-col">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <p className="text-[0.68rem] font-bold uppercase tracking-[0.34em] text-white/40">
-                    Move {guideIndex + 1} of {moves.length}
-                  </p>
-                  <p className="mt-2 text-sm text-white/55">
-                    Jump to any step from the move rail below.
-                  </p>
-                </div>
+          <div className="p-3 sm:p-5 lg:p-6">
+            {/* Header row */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 sm:gap-3">
+                <p className="text-[0.65rem] sm:text-[0.68rem] font-bold uppercase tracking-[0.28em] sm:tracking-[0.34em] text-white/45">
+                  Move {guideIndex + 1} of {moves.length}
+                </p>
                 <div
-                  className="rounded-full px-3 py-1 text-xs font-semibold"
+                  className="rounded-full px-2.5 py-1 text-[0.6rem] sm:text-xs font-semibold"
                   style={{
                     color: moveMeta.accent.ink,
                     backgroundColor: `${moveMeta.accent.fill}1f`,
                     border: `1px solid ${moveMeta.accent.border}66`,
                   }}
                 >
-                  {progressPct}% complete
+                  {progressPct}%
                 </div>
               </div>
+              <div
+                className="rounded-full px-2.5 py-1 sm:px-3 sm:py-1.5 text-[0.6rem] sm:text-xs font-bold uppercase tracking-[0.18em] sm:tracking-[0.22em]"
+                style={{
+                  color: moveMeta.accent.ink,
+                  backgroundColor: `${moveMeta.accent.fill}e6`,
+                  border: `1px solid ${moveMeta.accent.border}`,
+                }}
+              >
+                {moveMeta.faceLabel} · {moveMeta.turnShort}
+              </div>
+            </div>
 
-              <div className="mt-8">
-                <p className="text-6xl font-black tracking-[-0.06em] text-white sm:text-7xl">
+            {/* Main content: cube + move info side by side on lg, stacked on mobile */}
+            <div className="mt-3 sm:mt-5 flex flex-col lg:flex-row lg:items-stretch lg:gap-6">
+              {/* Cube area */}
+              <div className="flex flex-col items-center justify-center lg:w-[45%] shrink-0">
+                <div className="sm:hidden w-full flex justify-center">
+                  <AnimatedCube3D
+                    key={`mobile-${replayKey}`}
+                    initialFaces={colorFaces}
+                    moves={moves}
+                    currentMoveIndex={guideIndex}
+                    size={140}
+                  />
+                </div>
+                <div className="hidden sm:flex w-full justify-center">
+                  <AnimatedCube3D
+                    key={`desktop-${replayKey}`}
+                    initialFaces={colorFaces}
+                    moves={moves}
+                    currentMoveIndex={guideIndex}
+                    size={180}
+                  />
+                </div>
+
+                {/* Replay button */}
+                <button
+                  type="button"
+                  className="mt-1 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[0.65rem] sm:text-xs font-semibold text-white/60 transition hover:bg-white/[0.08] hover:text-white/80"
+                  onClick={() => setReplayKey((k) => k + 1)}
+                >
+                  ↻ Replay
+                </button>
+              </div>
+
+              {/* Move info area */}
+              <div className="mt-4 lg:mt-0 flex-1 flex flex-col min-w-0">
+                {/* Move notation */}
+                <p className="text-5xl font-black tracking-[-0.06em] text-white sm:text-6xl">
                   {moveMeta.moveLabel}
                 </p>
-                <p className="mt-3 text-base font-semibold text-white/84">
+                <p className="mt-1.5 sm:mt-2 text-sm sm:text-base font-semibold text-white/84">
                   {moveMeta.faceLabel} layer · {moveMeta.turnLabel}
                 </p>
-                <p className="mt-4 max-w-md text-base leading-relaxed text-[#b9b5ae]">
+                <p className="mt-1.5 sm:mt-3 text-xs sm:text-sm leading-relaxed text-[#b9b5ae]">
                   {describeMove(currentMove ?? "")}
                 </p>
-              </div>
 
-              <div className="mt-8 grid gap-3 sm:grid-cols-2">
-                <div className="rounded-[22px] border border-white/8 bg-white/[0.03] px-4 py-4">
-                  <p className="text-[0.64rem] font-bold uppercase tracking-[0.3em] text-white/35">
-                    Completed
-                  </p>
-                  <p className="mt-2 text-3xl font-bold text-white">{doneMoves}</p>
+                {/* Stats row */}
+                <div className="mt-3 sm:mt-5 grid grid-cols-3 gap-1.5 sm:gap-2">
+                  {[
+                    { label: "Done", value: String(doneMoves) },
+                    { label: "Remaining", value: String(remainingMoves) },
+                    { label: "Next", value: isLastMove ? "✓" : moves[guideIndex + 1] ?? "—" },
+                  ].map((item) => (
+                    <div
+                      key={item.label}
+                      className="rounded-[12px] sm:rounded-[16px] border border-white/8 bg-white/[0.03] px-2.5 py-2 sm:px-3 sm:py-3"
+                    >
+                      <p className="text-[0.5rem] sm:text-[0.58rem] font-bold uppercase tracking-[0.18em] sm:tracking-[0.24em] text-white/35">
+                        {item.label}
+                      </p>
+                      <p className="mt-0.5 sm:mt-1 text-sm sm:text-lg font-semibold text-white">
+                        {item.value}
+                      </p>
+                    </div>
+                  ))}
                 </div>
-                <div className="rounded-[22px] border border-white/8 bg-white/[0.03] px-4 py-4">
-                  <p className="text-[0.64rem] font-bold uppercase tracking-[0.3em] text-white/35">
-                    Next Up
-                  </p>
-                  <p className="mt-2 text-lg font-semibold text-white">
-                    {isLastMove ? "Finish solve" : moves[guideIndex + 1] ?? "Done"}
-                  </p>
+
+                {/* Navigation buttons */}
+                <div className="mt-3 sm:mt-5 flex gap-2 sm:gap-3">
+                  <button
+                    type="button"
+                    className="flex-1 sm:flex-none rounded-full border border-white/12 bg-white/[0.04] px-4 py-2.5 sm:px-6 sm:py-3 text-xs sm:text-sm font-semibold text-white/82 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-35"
+                    disabled={guideIndex === 0}
+                    onClick={onPrevious}
+                  >
+                    ← Previous
+                  </button>
+                  <button
+                    type="button"
+                    className="flex-1 sm:flex-none rounded-full px-5 py-2.5 sm:px-7 sm:py-3 text-xs sm:text-sm font-bold transition hover:brightness-105"
+                    style={{
+                      color: moveMeta.accent.ink,
+                      background: `linear-gradient(135deg, ${moveMeta.accent.fill}, #ffffff)`,
+                      boxShadow: `0 18px 42px ${moveMeta.accent.border}33`,
+                    }}
+                    onClick={onNext}
+                  >
+                    {isLastMove ? "Finish solve ✓" : "Next move →"}
+                  </button>
                 </div>
               </div>
-
-              <div className="mt-8 flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  className="rounded-full border border-white/12 bg-white/[0.04] px-6 py-3 text-sm font-semibold text-white/82 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-35"
-                  disabled={guideIndex === 0}
-                  onClick={onPrevious}
-                >
-                  ← Previous
-                </button>
-                <button
-                  type="button"
-                  className="rounded-full px-7 py-3 text-sm font-bold transition hover:brightness-105"
-                  style={{
-                    color: moveMeta.accent.ink,
-                    background: `linear-gradient(135deg, ${moveMeta.accent.fill}, #ffffff)`,
-                    boxShadow: `0 18px 42px ${moveMeta.accent.border}33`,
-                  }}
-                  onClick={onNext}
-                >
-                  {isLastMove ? "Finish solve ✓" : "Next move →"}
-                </button>
-              </div>
             </div>
-          </section>
-        </div>
-
-        <section
-          className="rounded-[30px] border border-white/10 p-4 sm:p-5"
-          style={{
-            background:
-              "linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0.015))",
-            boxShadow: "0 24px 54px rgba(0, 0, 0, 0.18)",
-          }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <p className="text-[0.68rem] font-bold uppercase tracking-[0.34em] text-white/40">
-                Move Rail
-              </p>
-              <p className="mt-2 text-sm text-white/62">
-                Jump to any move and inspect the highlighted layer from that step.
-              </p>
-            </div>
-            <div className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-semibold text-white/72">
-              {doneMoves} done · {remainingMoves} remaining
-            </div>
-          </div>
-
-          <div className="mt-5">
-            <div className="h-2 overflow-hidden rounded-full bg-white/[0.08]">
-              <div
-                className="h-full rounded-full transition-[width] duration-500"
-                style={{
-                  width: `${progressPct}%`,
-                  background: `linear-gradient(90deg, ${moveMeta.accent.border}, ${moveMeta.accent.fill})`,
-                }}
-              />
-            </div>
-          </div>
-
-          <div className="mt-5 flex flex-wrap gap-2">
-            {moves.map((move, index) => {
-              const chipMeta = getSolveMoveMeta(move);
-              const isCurrent = index === guideIndex;
-              const isDone = index < guideIndex;
-
-              return (
-                <button
-                  key={`${move}-${index}`}
-                  type="button"
-                  className="rounded-full px-3.5 py-2 text-xs font-bold tracking-wide transition"
-                  style={{
-                    color: isCurrent
-                      ? chipMeta.accent.ink
-                      : isDone
-                        ? "rgba(255,255,255,0.78)"
-                        : "rgba(255,255,255,0.56)",
-                    backgroundColor: isCurrent
-                      ? chipMeta.accent.fill
-                      : isDone
-                        ? "rgba(255,255,255,0.10)"
-                        : "rgba(255,255,255,0.04)",
-                    border: `1px solid ${isCurrent ? chipMeta.accent.border : "rgba(255,255,255,0.08)"}`,
-                    boxShadow: isCurrent
-                      ? `0 12px 28px ${chipMeta.accent.border}2e`
-                      : "none",
-                  }}
-                  onClick={() => onSelectMove(index)}
-                >
-                  {move}
-                </button>
-              );
-            })}
           </div>
         </section>
       </div>

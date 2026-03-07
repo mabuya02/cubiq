@@ -357,7 +357,6 @@ export function AnimatedCube3D({
             marginLeft: -coreHalf,
             marginTop: -coreHalf,
             transformStyle: "preserve-3d",
-            filter: "drop-shadow(0 18px 34px rgba(0, 0, 0, 0.34))",
             opacity: isAnimating ? 0.96 : 0.82,
             transition: "opacity 180ms ease",
           }}
@@ -401,11 +400,6 @@ export function AnimatedCube3D({
                 transition: isDragging
                   ? "none"
                   : `transform ${duration}ms cubic-bezier(0.22, 1, 0.36, 1)`,
-                filter: isActiveLayer
-                  ? isAnimating
-                    ? "drop-shadow(0 0 18px rgba(243, 201, 73, 0.28))"
-                    : "drop-shadow(0 0 12px rgba(243, 201, 73, 0.18))"
-                  : "none",
               }}
             >
               <div
@@ -419,11 +413,6 @@ export function AnimatedCube3D({
                   marginTop: -half,
                   transform: `translate3d(${x * unit}px, ${-y * unit}px, ${z * unit}px)`,
                   transformStyle: "preserve-3d",
-                  borderRadius: faceRadius,
-                  boxShadow: isActiveLayer
-                    ? "0 0 0 1px rgba(243, 201, 73, 0.24), 0 0 16px rgba(243, 201, 73, 0.12)"
-                    : "0 0 0 1px rgba(255, 255, 255, 0.05)",
-                  transition: "box-shadow 180ms ease",
                 }}
               >
                 {exteriorFaces.map((cubieFace) => {
@@ -438,10 +427,13 @@ export function AnimatedCube3D({
                         inset: 0,
                         borderRadius: faceRadius,
                         backgroundColor: INNER_FACE,
-                        border: "1px solid rgba(255,255,255,0.04)",
+                        border: isActiveLayer
+                          ? "1px solid rgba(243, 201, 73, 0.22)"
+                          : "1px solid rgba(255,255,255,0.04)",
                         backfaceVisibility: "hidden",
                         transform: FACE_TRANSFORM[cubieFace](half),
                         overflow: "hidden",
+                        transition: "border-color 180ms ease",
                       }}
                     >
                       {meta && (
