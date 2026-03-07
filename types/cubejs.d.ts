@@ -1,0 +1,27 @@
+declare module "cubejs" {
+  interface CubeState {
+    center: number[];
+    cp: number[];
+    co: number[];
+    ep: number[];
+    eo: number[];
+  }
+
+  export default class Cube {
+    constructor(state?: CubeState | Cube);
+    center: number[];
+    cp: number[];
+    co: number[];
+    ep: number[];
+    eo: number[];
+    static fromString(faceletString: string): Cube;
+    static initSolver(): void;
+    static inverse(algorithm: string): string;
+    asString(): string;
+    clone(): Cube;
+    isSolved(): boolean;
+    solve(maxDepth?: number): string;
+    cornerParity(): number;
+    edgeParity(): number;
+  }
+}
