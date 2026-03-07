@@ -502,11 +502,11 @@ export function CubiqApp() {
   /* ── Render ──────────────────────────────────────── */
 
   if (!hasRestoredSession) {
-    return <main className="flex min-h-[100dvh] flex-col overflow-hidden rubik-glow rubik-grid" />;
+    return <main className="flex min-h-[100dvh] flex-col overflow-x-hidden rubik-glow rubik-grid" />;
   }
 
   return (
-    <main className="flex min-h-[100dvh] flex-col overflow-hidden rubik-glow rubik-grid">
+    <main className="flex min-h-[100dvh] flex-col overflow-x-hidden rubik-glow rubik-grid">
       {/* ── Header ─────────────────────────────────── */}
       <header className="flex shrink-0 items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
         <button
@@ -706,7 +706,7 @@ export function CubiqApp() {
 
         {/* ── SOLVE ─────────────────────────────────── */}
         {stage === "solve" && solveResult && isCompleteFaceMap(colorFaces) && (
-          <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-4 py-4 sm:gap-5">
+          <div className="stage-enter flex min-h-full w-full flex-col items-center justify-start gap-4 py-4 sm:justify-center sm:gap-5">
             <div className="flex w-full max-w-3xl flex-col items-center gap-5 sm:flex-row sm:gap-6">
               <AnimatedCube3D
                 initialFaces={colorFaces}
@@ -798,8 +798,8 @@ export function CubiqApp() {
 
         {/* ── DONE ──────────────────────────────────── */}
         {stage === "done" && (
-          <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 py-6 text-center">
-            <Cube3D faces={colorFaces} size={200} />
+          <div className="stage-enter flex min-h-full w-full flex-col items-center justify-start gap-6 py-6 text-center sm:justify-center">
+            <Cube3D faces={colorFaces} size={200} className="w-full" />
             <h2
               className="ui-accent-text text-4xl font-extrabold tracking-tight sm:text-5xl"
             >
@@ -872,20 +872,20 @@ function EditStage({
 
   return (
     <div className={cn(
-      "flex flex-1 items-center justify-center py-4",
+      "flex flex-1 w-full items-center justify-start py-4 sm:justify-center",
       isExiting ? "face-exit" : "face-enter"
     )}>
-      <div className="flex flex-col items-center gap-4 lg:flex-row lg:gap-10">
+      <div className="flex w-full max-w-4xl flex-col items-center gap-4 lg:flex-row lg:gap-10">
         {/* 3D preview - visible on all screens */}
         <div className="flex shrink-0 flex-col items-center gap-3">
-          <Cube3D key={face} faces={allFaces} activeFace={face} size={140} className="lg:scale-110" />
+          <Cube3D key={face} faces={allFaces} activeFace={face} size={140} className="w-full lg:scale-110" />
           <p className="max-w-[180px] text-center text-[10px] leading-tight text-white/50">
             Hold your cube matching this orientation
           </p>
         </div>
 
         {/* Face editor */}
-        <div className="flex flex-col items-center gap-4">
+        <div className="flex w-full flex-col items-center gap-4">
         <p className="text-sm font-bold tracking-[0.2em] uppercase text-[#b0ada6]">
           Editing — {FACE_LABELS[face]}
         </p>
@@ -924,7 +924,7 @@ function EditStage({
         />
 
         {/* Color palette with live counts */}
-        <div className="grid grid-cols-6 gap-2">
+        <div className="grid w-full max-w-[20rem] grid-cols-6 gap-2">
           {(Object.keys(CUBE_COLOR_META) as CubeColor[]).map((c) => {
             const meta = CUBE_COLOR_META[c];
             const isActive = colors?.[selectedIndex] === c;
@@ -1014,10 +1014,11 @@ function ReviewStage({
   const hasValidationIssues = validationIssues.length > 0;
 
   return (
-    <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 py-6">
+    <div className="stage-enter flex min-h-full w-full flex-col items-center justify-start gap-6 py-6 sm:justify-center">
       <Cube3D
         faces={colorFaces}
         size={220}
+        className="w-full"
         onFaceClick={onFaceClick}
       />
 
@@ -1032,7 +1033,7 @@ function ReviewStage({
 
       {/* Validation warnings */}
       {hasValidationIssues && (
-        <div className="max-w-md rounded-2xl border border-amber-500/30 bg-amber-500/8 px-5 py-4 text-sm">
+        <div className="w-full max-w-md rounded-2xl border border-amber-500/30 bg-amber-500/8 px-5 py-4 text-sm">
           <p className="font-bold text-amber-400">Color count issues detected</p>
           <p className="mt-1 text-xs text-amber-300/70">
             Each color should appear exactly 9 times. Review the faces below:
@@ -1072,7 +1073,7 @@ function ReviewStage({
       )}
 
       {solveMsg && (
-        <div className="max-w-md rounded-2xl border border-[#e05252]/30 bg-[#e05252]/8 px-5 py-4 text-sm text-[#f5a0a0]">
+        <div className="w-full max-w-md rounded-2xl border border-[#e05252]/30 bg-[#e05252]/8 px-5 py-4 text-sm text-[#f5a0a0]">
           <p className="font-bold text-[#f5b0b0]">{solveMsg}</p>
           {solveErrors.length > 0 && (
             <ul className="mt-2 space-y-1.5 text-xs text-[#e09090] list-disc pl-4">
