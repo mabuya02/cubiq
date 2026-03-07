@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="public/heor.png" alt="Cubiq" width="100%" />
+<img src="public/demo.gif" alt="Cubiq Demo" width="100%" />
 
 # Cubiq
 
