@@ -1,8 +1,8 @@
-# 🟥🟧🟨🟩🟦⬜ CubePilot
+# 🟥🟧🟨🟩🟦⬜ Cubiq
 
 **Scan → Edit → Solve** — a camera-powered Rubik's Cube solver that runs entirely in your browser.
 
-Point your phone or webcam at each face of a 3×3 cube. CubePilot auto-detects sticker colors in real time, validates the scanned state, and walks you through an optimal solution one move at a time.
+Point your phone or webcam at each face of a 3×3 cube. Cubiq auto-detects sticker colors in real time, validates the scanned state, and walks you through an optimal solution one move at a time.
 
 ---
 
@@ -71,13 +71,13 @@ cubiq/
 │   │       └── route.ts          # POST /api/solve — validates & solves the cube
 │   ├── globals.css               # Design tokens, glow backgrounds, animations
 │   ├── layout.tsx                # Root layout with fonts & metadata
-│   └── page.tsx                  # Entry point → renders CubePilotApp
+│   └── page.tsx                  # Entry point → renders CubiqApp
 ├── components/
 │   ├── camera-scanner.tsx        # Webcam feed, grid overlay, auto-capture loop
 │   ├── cube-3d.tsx               # Interactive CSS 3D cube with drag-to-rotate
 │   ├── cube-face-grid.tsx        # Flat 3×3 sticker grid (used in edit stage)
 │   ├── cube-net-preview.tsx      # Unfolded net layout of all six faces
-│   └── cube-pilot-app.tsx        # Main app component — state machine & all stages
+│   └── cubiq-app.tsx             # Main app component — state machine & all stages
 ├── lib/
 │   ├── cn.ts                     # Tailwind className merge utility
 │   └── cube/

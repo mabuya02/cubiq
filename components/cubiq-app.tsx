@@ -381,8 +381,8 @@ export function CubiqApp() {
                 <p className="font-bold text-[#f5b0b0]">{solveMsg}</p>
                 {solveErrors.length > 0 && (
                   <ul className="mt-2 space-y-1.5 text-xs text-[#e09090] list-disc pl-4">
-                    {solveErrors.map((e) => (
-                      <li key={e}>{e}</li>
+                    {solveErrors.map((e, i) => (
+                      <li key={i}>{e}</li>
                     ))}
                   </ul>
                 )}
