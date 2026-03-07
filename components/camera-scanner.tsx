@@ -153,19 +153,24 @@ export function CameraScanner({
       hex: s.hex,
     }));
     const colors = stickers.map((s) => s.color);
-    const isValid = detection.isConfidentFace && new Set(colors).size >= 2;
+    
+    // Always show detected colors - let user review and correct
+    // Only require at least 2 different colors detected
+    const hasEnoughColors = new Set(colors).size >= 2;
+    const isHighConfidence = detection.isConfidentFace;
 
     triggerFlash();
 
     setPhotoCapture({
-      colors: isValid ? colors : [],
-      stickers: isValid ? stickers : [],
+      colors,
+      stickers,
       imageDataUrl: frame.imageDataUrl,
-      isValid,
-      message: isValid
-        ? "Photo captured. Check the colors below — tap any sticker to correct it."
-        : detection.hint ??
-          "Cube face not detected. Retake the photo with one full face centered in the grid.",
+      isValid: true, // Always allow proceeding - user can correct
+      message: isHighConfidence
+        ? "Photo captured. Review the colors — tap any sticker to correct it."
+        : hasEnoughColors
+          ? "Colors detected but confidence is low. Please review each sticker carefully."
+          : "Detection uncertain. Tap each sticker to set the correct color.",
     });
   }
 
@@ -327,7 +332,7 @@ export function CameraScanner({
       </div>
 
       {/* Bottom info bar */}
-      <div className="mt-2 flex flex-col gap-3 px-1">
+      <div className="mt-3 flex flex-col gap-3 px-1 shrink-0">
         <div>
           <p className="text-xs leading-relaxed" style={{ color: "#b0ada6" }}>
             {primaryMessage}
@@ -339,12 +344,12 @@ export function CameraScanner({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2 sm:justify-end">
           {photoCapture ? (
             <>
               <button
                 type="button"
-                className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+                className="rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
                 onClick={retakePhoto}
               >
                 Retake
@@ -352,7 +357,7 @@ export function CameraScanner({
               {photoCapture.isValid && (
                 <button
                   type="button"
-                  className="ui-accent-fill rounded-full px-5 py-2 text-xs font-bold tracking-wide transition hover:scale-105 active:scale-100"
+                  className="ui-accent-fill rounded-full px-6 py-2.5 text-xs font-bold tracking-wide transition hover:scale-105 active:scale-100"
                   onClick={usePhoto}
                 >
                   Use photo
@@ -360,7 +365,7 @@ export function CameraScanner({
               )}
               <button
                 type="button"
-                className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+                className="rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
                 onClick={onManualEntry}
               >
                 Manual
@@ -370,14 +375,14 @@ export function CameraScanner({
             <>
               <button
                 type="button"
-                className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+                className="rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
                 onClick={onManualEntry}
               >
                 Manual
               </button>
               <button
                 type="button"
-                className="ui-accent-fill rounded-full px-5 py-2 text-xs font-bold tracking-wide transition hover:scale-105 active:scale-100 disabled:opacity-40 disabled:hover:scale-100"
+                className="ui-accent-fill rounded-full px-6 py-2.5 text-xs font-bold tracking-wide transition hover:scale-105 active:scale-100 disabled:opacity-40 disabled:hover:scale-100"
                 disabled={status !== "ready"}
                 onClick={takePhoto}
               >
