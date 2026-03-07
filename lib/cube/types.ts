@@ -13,8 +13,15 @@ export const faceKeys = ["F", "R", "B", "L", "U", "D"] as const;
 
 export type FaceKey = (typeof faceKeys)[number];
 
+export interface StickerDetection {
+  color: CubeColor;
+  confidence: number;
+  hex: string;
+}
+
 export interface FaceCapture {
   colors: CubeColor[];
+  stickers?: StickerDetection[];
   imageDataUrl?: string;
 }
 

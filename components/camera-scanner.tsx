@@ -5,11 +5,12 @@ import { useEffect, useRef, useState } from "react";
 
 import { CUBE_COLOR_META } from "@/lib/cube/constants";
 import { detectFaceColors } from "@/lib/cube/color-detection";
-import type { CubeColor, FaceConfig } from "@/lib/cube/types";
+import { cubeColors } from "@/lib/cube/types";
+import type { CubeColor, FaceConfig, StickerDetection } from "@/lib/cube/types";
 
 interface CameraScannerProps {
   face: FaceConfig;
-  onCapture: (colors: CubeColor[], imageDataUrl?: string) => void;
+  onCapture: (colors: CubeColor[], imageDataUrl?: string, stickers?: StickerDetection[]) => void;
   onManualEntry: () => void;
 }
 
@@ -17,6 +18,7 @@ type CameraStatus = "requesting" | "ready" | "error";
 
 interface PhotoCapture {
   colors: CubeColor[];
+  stickers: StickerDetection[];
   imageDataUrl: string;
   isValid: boolean;
   message: string;
@@ -145,17 +147,23 @@ export function CameraScanner({
     }
 
     const detection = detectFaceColors(frame.context, frame.squareSize);
-    const colors = detection.stickers.map((sticker) => sticker.color);
+    const stickers: StickerDetection[] = detection.stickers.map((s) => ({
+      color: s.color,
+      confidence: s.confidence,
+      hex: s.hex,
+    }));
+    const colors = stickers.map((s) => s.color);
     const isValid = detection.isConfidentFace && new Set(colors).size >= 2;
 
     triggerFlash();
 
     setPhotoCapture({
       colors: isValid ? colors : [],
+      stickers: isValid ? stickers : [],
       imageDataUrl: frame.imageDataUrl,
       isValid,
       message: isValid
-        ? "Photo captured. Check the detected colors, then use this photo."
+        ? "Photo captured. Check the colors below — tap any sticker to correct it."
         : detection.hint ??
           "Cube face not detected. Retake the photo with one full face centered in the grid.",
     });
@@ -166,31 +174,55 @@ export function CameraScanner({
     setPhotoCapture(null);
   }
 
+  function cycleStickerColor(index: number) {
+    if (!photoCapture) return;
+
+    const current = photoCapture.stickers[index]?.color;
+    if (!current) return;
+
+    const currentIdx = cubeColors.indexOf(current);
+    const nextIdx = (currentIdx + 1) % cubeColors.length;
+    const newColor = cubeColors[nextIdx];
+
+    const newStickers = photoCapture.stickers.map((s, i) =>
+      i === index ? { ...s, color: newColor, confidence: 1 } : s
+    );
+    const newColors = newStickers.map((s) => s.color);
+
+    setPhotoCapture({
+      ...photoCapture,
+      colors: newColors,
+      stickers: newStickers,
+    });
+  }
+
   function usePhoto() {
     if (!photoCapture?.isValid) return;
-    onCapture(photoCapture.colors, photoCapture.imageDataUrl);
+    onCapture(photoCapture.colors, photoCapture.imageDataUrl, photoCapture.stickers);
   }
 
   const previewColors = photoCapture?.colors ?? [];
   const primaryMessage =
     status === "error"
-      ? error
+      ? "You can enter the colors manually using the button below."
       : photoCapture?.message ??
         error ??
         "Center one full cube face inside the guide, then take a photo.";
   const secondaryMessage =
-    status === "error" || Boolean(error)
+    status === "error"
       ? null
-      : photoCapture
-        ? photoCapture.isValid
-          ? "This face will be constructed from the captured photo, not the live preview."
-          : "Retake the shot so the full face is flat to the camera and the sticker gaps are visible."
-        : `${face.instruction} ${face.orientationHint}`;
+      : Boolean(error)
+        ? null
+        : photoCapture
+          ? photoCapture.isValid
+            ? "Tap any sticker to change its color if needed."
+            : "Retake the shot so the full face is flat to the camera and the sticker gaps are visible."
+          : `${face.instruction} ${face.orientationHint}`;
 
   return (
-    <div className="relative flex min-h-[22rem] flex-col lg:h-full lg:min-h-0">
+    <div className="relative flex flex-1 flex-col min-h-0">
       {/* Camera feed */}
-      <div className="relative flex-1 min-h-0 overflow-hidden rounded-2xl border border-white/8 bg-black">
+      <div className="relative flex-1 min-h-[300px] overflow-hidden rounded-2xl border border-white/8 bg-black">
         <video
           ref={videoRef}
           className="absolute inset-0 h-full w-full object-cover"
@@ -209,26 +241,65 @@ export function CameraScanner({
           />
         )}
 
-        {/* Grid overlay */}
-        <div className="absolute left-1/2 top-1/2 aspect-square w-[72%] -translate-x-1/2 -translate-y-1/2 p-1">
-          <div className="grid h-full grid-cols-3 gap-1.5">
-            {Array.from({ length: 9 }, (_, index) => {
-              const color = previewColors[index];
-              const meta = color ? CUBE_COLOR_META[color] : null;
-              return (
-                <div
-                  key={index}
-                  className={`scan-overlay-cell ${meta ? "scan-overlay-cell--detected" : ""}`}
-                  style={
-                    meta
-                      ? { backgroundColor: `${meta.fill}66`, borderColor: meta.fill }
-                      : undefined
-                  }
-                />
-              );
-            })}
+        {/* Grid overlay - only show when camera is ready or photo captured */}
+        {(status === "ready" || photoCapture) && (
+          <div className="absolute left-1/2 top-1/2 aspect-square w-[72%] -translate-x-1/2 -translate-y-1/2 p-1">
+            <div className="grid h-full grid-cols-3 gap-1.5">
+              {Array.from({ length: 9 }, (_, index) => {
+                const sticker = photoCapture?.stickers[index];
+                const color = sticker?.color ?? previewColors[index];
+                const meta = color ? CUBE_COLOR_META[color] : null;
+                const isLowConfidence = sticker && sticker.confidence < 0.65;
+                const isInteractive = photoCapture?.isValid;
+
+                return isInteractive && meta ? (
+                  <button
+                    key={index}
+                    type="button"
+                    onClick={() => cycleStickerColor(index)}
+                    className="relative rounded-lg transition-transform hover:scale-105 active:scale-95"
+                    style={{
+                      backgroundColor: `${meta.fill}cc`,
+                      border: isLowConfidence
+                        ? "3px solid #f59e0b"
+                        : `2px solid ${meta.border}`,
+                      boxShadow: isLowConfidence
+                        ? "0 0 12px rgba(245, 158, 11, 0.5)"
+                        : "none",
+                    }}
+                    title={`${meta.label}${sticker ? ` (${Math.round(sticker.confidence * 100)}%)` : ""} - Tap to change`}
+                  >
+                    {isLowConfidence && (
+                      <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-amber-500 text-[9px] font-bold text-black">
+                        ?
+                      </span>
+                    )}
+                  </button>
+                ) : (
+                  <div
+                    key={index}
+                    className={`scan-overlay-cell ${meta ? "scan-overlay-cell--detected" : ""}`}
+                    style={
+                      meta
+                        ? { backgroundColor: `${meta.fill}66`, borderColor: meta.fill }
+                        : undefined
+                    }
+                  />
+                );
+              })}
+            </div>
           </div>
-        </div>
+        )}
+
+        {/* Low confidence legend (only show when photo captured) */}
+        {photoCapture?.isValid && photoCapture.stickers.some((s) => s.confidence < 0.65) && (
+          <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-2 rounded-lg bg-black/70 px-3 py-1.5 text-[10px] text-white/80">
+            <span className="flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-amber-500" />
+              Uncertain — tap to fix
+            </span>
+          </div>
+        )}
 
         {/* Top bar */}
         <div

@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { type ReactNode, useCallback, useState, useTransition } from "react";
 
+import { AnimatedCube3D } from "@/components/animated-cube-3d";
 import { CameraScanner } from "@/components/camera-scanner";
 import { Cube3D } from "@/components/cube-3d";
 import { CubeFaceGrid } from "@/components/cube-face-grid";
@@ -17,6 +18,7 @@ import {
   createManualFaceDraft,
   describeMove,
   getCapturedColorFaces,
+  getCubeColorCounts,
   getNextScanFace,
   isCompleteFaceMap,
   replaceStickerColor,
@@ -26,10 +28,13 @@ import type {
   CubeColor,
   FaceCapture,
   FaceCaptureMap,
+  FaceColorMap,
   FaceKey,
   SolveResponse,
   SolveSuccess,
+  StickerDetection,
 } from "@/lib/cube/types";
+import { cubeColors } from "@/lib/cube/types";
 
 /* ── Stages ──────────────────────────────────────────── */
 
@@ -73,11 +78,11 @@ export function CubiqApp() {
   }
 
   const handleCapture = useCallback(
-    (colors: CubeColor[], imageDataUrl?: string) => {
+    (colors: CubeColor[], imageDataUrl?: string, stickers?: StickerDetection[]) => {
       setFaces((prev) => {
         const nextFaces: FaceCaptureMap = {
           ...prev,
-          [activeScanFace]: { colors, imageDataUrl },
+          [activeScanFace]: { colors, imageDataUrl, stickers },
         };
         const nextFace =
           getNextScanFace(nextFaces, activeScanFace) ??
@@ -249,10 +254,10 @@ export function CubiqApp() {
       </header>
 
       {/* ── Stage content ──────────────────────────── */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-5 sm:px-6 sm:pb-6">
+      <div className="flex-1 min-h-0 flex flex-col px-4 pb-4 sm:px-6 sm:pb-5">
         {/* ── START ─────────────────────────────────── */}
         {stage === "start" && (
-          <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 pt-8 pb-4 sm:gap-8 sm:pt-12 sm:pb-6">
+          <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 pt-14 pb-4 sm:gap-8 sm:pt-20 sm:pb-6">
             <HeroCube
               size={200}
               className="scale-[0.72] sm:scale-[0.88] lg:scale-100"
@@ -306,7 +311,7 @@ export function CubiqApp() {
 
         {/* ── SCAN ──────────────────────────────────── */}
         {stage === "scan" && (
-          <div className="stage-enter grid gap-4 lg:h-full lg:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)]">
+          <div className="stage-enter flex-1 flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)] lg:grid-rows-[1fr]">
             {/* Camera */}
             <CameraScanner
               key={activeScanFace}
@@ -318,8 +323,8 @@ export function CubiqApp() {
               onManualEntry={handleManualEntry}
             />
 
-            {/* 3D Cube + info */}
-            <div className="flex min-h-[18rem] flex-col items-center justify-center gap-5 rounded-2xl border border-white/8 bg-white/[0.02] p-4 sm:p-5">
+            {/* 3D Cube + info - hidden on mobile */}
+            <div className="hidden lg:flex flex-col items-center justify-center gap-5 rounded-2xl border border-white/8 bg-white/[0.02] p-4 sm:p-5">
               <Cube3D
                 key={activeScanFace}
                 faces={colorFaces}
@@ -365,57 +370,20 @@ export function CubiqApp() {
 
         {/* ── REVIEW ────────────────────────────────── */}
         {stage === "review" && (
-          <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 py-6">
-            <Cube3D
-              faces={colorFaces}
-              size={220}
-              onFaceClick={openFaceEditor}
-            />
-
-            <div className="text-center max-w-sm">
-              <p className="text-base font-semibold text-white">
-                All face photos captured
-              </p>
-              <p className="mt-1 text-sm text-[#8a877f]">
-                Tap any face on the cube to edit colors, or solve now.
-              </p>
-            </div>
-
-            {solveMsg && (
-              <div className="max-w-md rounded-2xl border border-[#e05252]/30 bg-[#e05252]/8 px-5 py-4 text-sm text-[#f5a0a0]">
-                <p className="font-bold text-[#f5b0b0]">{solveMsg}</p>
-                {solveErrors.length > 0 && (
-                  <ul className="mt-2 space-y-1.5 text-xs text-[#e09090] list-disc pl-4">
-                    {solveErrors.map((e, i) => (
-                      <li key={i}>{e}</li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-
-            <div className="flex flex-wrap justify-center gap-3">
-              <button
-                type="button"
-                className="rounded-full border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-semibold text-white/80 transition hover:bg-white/10"
-                onClick={() => {
-                  setActiveScanFace("F");
-                  setFaces({});
-                  setStage("scan");
-                }}
-              >
-                Rescan all
-              </button>
-              <button
-                type="button"
-                className="ui-accent-fill rounded-full px-8 py-2.5 text-sm font-bold transition hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
-                disabled={!allDone || isSolving}
-                onClick={solveCube}
-              >
-                {isSolving ? "Solving…" : "Solve cube"}
-              </button>
-            </div>
-          </div>
+          <ReviewStage
+            colorFaces={colorFaces}
+            onFaceClick={openFaceEditor}
+            onRescanAll={() => {
+              setActiveScanFace("F");
+              setFaces({});
+              setStage("scan");
+            }}
+            onSolve={solveCube}
+            allDone={allDone}
+            isSolving={isSolving}
+            solveMsg={solveMsg}
+            solveErrors={solveErrors}
+          />
         )}
 
         {/* ── EDIT ──────────────────────────────────── */}
@@ -435,10 +403,15 @@ export function CubiqApp() {
         )}
 
         {/* ── SOLVE ─────────────────────────────────── */}
-        {stage === "solve" && solveResult && (
+        {stage === "solve" && solveResult && isCompleteFaceMap(colorFaces) && (
           <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-4 py-4 sm:gap-5">
             <div className="flex w-full max-w-3xl flex-col items-center gap-5 sm:flex-row sm:gap-6">
-              <Cube3D faces={colorFaces} size={130} />
+              <AnimatedCube3D
+                initialFaces={colorFaces}
+                moves={moves}
+                currentMoveIndex={guideIndex}
+                size={160}
+              />
               <div className="text-center sm:text-left">
                 <p className="text-xs font-bold tracking-[0.3em] uppercase text-[#8a877f]">
                   Move {guideIndex + 1} of {moves.length}
@@ -655,6 +628,131 @@ function EditStage({
             Done
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Review stage with validation ────────────────────── */
+
+function ReviewStage({
+  colorFaces,
+  onFaceClick,
+  onRescanAll,
+  onSolve,
+  allDone,
+  isSolving,
+  solveMsg,
+  solveErrors,
+}: {
+  colorFaces: FaceColorMap;
+  onFaceClick: (face: FaceKey) => void;
+  onRescanAll: () => void;
+  onSolve: () => void;
+  allDone: boolean;
+  isSolving: boolean;
+  solveMsg: string | null;
+  solveErrors: string[];
+}) {
+  const colorCounts = getCubeColorCounts(colorFaces);
+  const validationIssues: { color: CubeColor; count: number; diff: number }[] = [];
+
+  for (const color of cubeColors) {
+    const count = colorCounts[color];
+    if (count !== 9) {
+      validationIssues.push({ color, count, diff: count - 9 });
+    }
+  }
+
+  const hasValidationIssues = validationIssues.length > 0;
+
+  return (
+    <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 py-6">
+      <Cube3D
+        faces={colorFaces}
+        size={220}
+        onFaceClick={onFaceClick}
+      />
+
+      <div className="text-center max-w-sm">
+        <p className="text-base font-semibold text-white">
+          All face photos captured
+        </p>
+        <p className="mt-1 text-sm text-[#8a877f]">
+          Tap any face on the cube to edit colors, or solve now.
+        </p>
+      </div>
+
+      {/* Validation warnings */}
+      {hasValidationIssues && (
+        <div className="max-w-md rounded-2xl border border-amber-500/30 bg-amber-500/8 px-5 py-4 text-sm">
+          <p className="font-bold text-amber-400">Color count issues detected</p>
+          <p className="mt-1 text-xs text-amber-300/70">
+            Each color should appear exactly 9 times. Review the faces below:
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {validationIssues.map(({ color, count, diff }) => {
+              const meta = CUBE_COLOR_META[color];
+              return (
+                <div
+                  key={color}
+                  className="flex items-center gap-1.5 rounded-full px-2.5 py-1"
+                  style={{
+                    backgroundColor: `${meta.fill}20`,
+                    border: `1px solid ${meta.border}`,
+                  }}
+                >
+                  <div
+                    className="h-3 w-3 rounded-sm"
+                    style={{ backgroundColor: meta.fill }}
+                  />
+                  <span className="text-xs font-semibold text-white/80">
+                    {meta.label}: {count}
+                  </span>
+                  <span
+                    className={cn(
+                      "text-[10px] font-bold",
+                      diff > 0 ? "text-red-400" : "text-blue-400"
+                    )}
+                  >
+                    ({diff > 0 ? `+${diff}` : diff})
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {solveMsg && (
+        <div className="max-w-md rounded-2xl border border-[#e05252]/30 bg-[#e05252]/8 px-5 py-4 text-sm text-[#f5a0a0]">
+          <p className="font-bold text-[#f5b0b0]">{solveMsg}</p>
+          {solveErrors.length > 0 && (
+            <ul className="mt-2 space-y-1.5 text-xs text-[#e09090] list-disc pl-4">
+              {solveErrors.map((e, i) => (
+                <li key={i}>{e}</li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-wrap justify-center gap-3">
+        <button
+          type="button"
+          className="rounded-full border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-semibold text-white/80 transition hover:bg-white/10"
+          onClick={onRescanAll}
+        >
+          Rescan all
+        </button>
+        <button
+          type="button"
+          className="ui-accent-fill rounded-full px-8 py-2.5 text-sm font-bold transition hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
+          disabled={!allDone || isSolving}
+          onClick={onSolve}
+        >
+          {isSolving ? "Solving…" : "Solve cube"}
+        </button>
       </div>
     </div>
   );

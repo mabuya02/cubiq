@@ -4,7 +4,7 @@
 
 # Cubiq
 
-**Scan → Edit → Solve** — a camera-powered Rubik's Cube solver that runs entirely in your browser.
+**Scan → Edit → Solve**
 
 [Getting Started](#-getting-started) · [Features](#-features) · [Tech Stack](#-tech-stack) · [Contributing](#-contributing)
 
