@@ -25,7 +25,8 @@ export function detectFaceColors(
 ) {
   const stickers: DetectedSticker[] = [];
   const cellSize = squareSize / 3;
-  const sampleRadius = Math.max(8, Math.floor(squareSize * 0.05));
+  // Use a generous sample radius — at least 10 % of a cell, min 14 px
+  const sampleRadius = Math.max(14, Math.floor(cellSize * 0.15));
 
   for (let row = 0; row < 3; row += 1) {
     for (let col = 0; col < 3; col += 1) {
@@ -36,7 +37,7 @@ export function detectFaceColors(
       const width = Math.min(sampleRadius * 2, squareSize - x);
       const height = Math.min(sampleRadius * 2, squareSize - y);
       const sample = context.getImageData(x, y, width, height);
-      const rgb = getAverageRgb(sample.data);
+      const rgb = getMedianRgb(sample.data);
       const color = classifyRgbColor(rgb);
 
       stickers.push({
@@ -53,8 +54,14 @@ export function detectFaceColors(
 export function classifyRgbColor(rgb: RgbColor): CubeColor {
   const hsv = rgbToHsv(rgb);
 
-  if (hsv.s < 0.22 && hsv.v > 0.62) {
+  // ----- Fast-path: achromatic → white -----
+  if (hsv.s < 0.16 && hsv.v > 0.6) {
     return "white";
+  }
+
+  // ----- Fast-path: very dark → treat as black (closest by value) -----
+  if (hsv.v < 0.18) {
+    return "blue"; // darkest reference colour
   }
 
   let bestColor: CubeColor = "white";
@@ -66,12 +73,29 @@ export function classifyRgbColor(rgb: RgbColor): CubeColor {
     const hueDistance = circularHueDistance(hsv.h, meta.hue) / 180;
     const saturationDistance = Math.abs(hsv.s - meta.saturation);
     const valueDistance = Math.abs(hsv.v - meta.value);
-    const whitePenalty = color === "white" ? hsv.s * 2.6 : 0;
+
+    // Heavier white penalty ensures saturated colours never match white
+    const whitePenalty = color === "white" ? hsv.s * 3.2 : 0;
+
+    // Extra yellow-vs-white discrimination
+    const yellowBoost =
+      color === "yellow" && hsv.s > 0.4 && hsv.h >= 38 && hsv.h <= 68
+        ? -0.08
+        : 0;
+
+    // Red wraps around 0/360 — give it a slight bonus when hue is in range
+    const redBoost =
+      color === "red" && (hsv.h <= 18 || hsv.h >= 340) && hsv.s > 0.45
+        ? -0.06
+        : 0;
+
     const score =
-      hueDistance * 0.68 +
+      hueDistance * 0.66 +
       saturationDistance * 0.2 +
-      valueDistance * 0.12 +
-      whitePenalty;
+      valueDistance * 0.14 +
+      whitePenalty +
+      yellowBoost +
+      redBoost;
 
     if (score < bestScore) {
       bestScore = score;
@@ -88,23 +112,40 @@ export function rgbToHex(rgb: RgbColor) {
     .join("")}`;
 }
 
-function getAverageRgb(data: Uint8ClampedArray): RgbColor {
-  let r = 0;
-  let g = 0;
-  let b = 0;
+/**
+ * Median-of-channels instead of mean — much more robust against
+ * edge bleed and specular highlights on glossy stickers.
+ */
+function getMedianRgb(data: Uint8ClampedArray): RgbColor {
   const pixels = data.length / 4;
 
-  for (let index = 0; index < data.length; index += 4) {
-    r += data[index];
-    g += data[index + 1];
-    b += data[index + 2];
+  if (pixels <= 1) {
+    return { r: data[0], g: data[1], b: data[2] };
+  }
+
+  const rs: number[] = [];
+  const gs: number[] = [];
+  const bs: number[] = [];
+
+  for (let i = 0; i < data.length; i += 4) {
+    rs.push(data[i]);
+    gs.push(data[i + 1]);
+    bs.push(data[i + 2]);
   }
 
   return {
-    r: Math.round(r / pixels),
-    g: Math.round(g / pixels),
-    b: Math.round(b / pixels),
+    r: median(rs),
+    g: median(gs),
+    b: median(bs),
   };
+}
+
+function median(values: number[]): number {
+  values.sort((a, b) => a - b);
+  const mid = Math.floor(values.length / 2);
+  return values.length % 2 !== 0
+    ? values[mid]
+    : Math.round((values[mid - 1] + values[mid]) / 2);
 }
 
 function rgbToHsv(rgb: RgbColor): HsvColor {

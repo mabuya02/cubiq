@@ -36,7 +36,7 @@ export function CubeFaceGrid({
   return (
     <div
       className={cn(
-        "grid grid-cols-3 border border-black/10 bg-black/5 p-1.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.7)]",
+        "grid grid-cols-3 border border-white/10 bg-white/5 rounded-xl p-1.5",
         SIZE_STYLES[size],
         className,
       )}
@@ -49,7 +49,7 @@ export function CubeFaceGrid({
           CELL_STYLES[size],
           interactive && "cursor-pointer hover:-translate-y-0.5",
           selectedIndex === index &&
-            "ring-2 ring-[#111111] ring-offset-2 ring-offset-transparent",
+            "ring-2 ring-[#f3c949] ring-offset-2 ring-offset-transparent",
         );
         const style = meta
           ? {
@@ -58,9 +58,9 @@ export function CubeFaceGrid({
               color: meta.ink,
             }
           : {
-              backgroundColor: "rgba(255,255,255,0.34)",
-              borderColor: "rgba(0,0,0,0.08)",
-              color: "#111111",
+              backgroundColor: "rgba(255,255,255,0.06)",
+              borderColor: "rgba(255,255,255,0.1)",
+              color: "#ffffff",
             };
 
         if (!interactive) {

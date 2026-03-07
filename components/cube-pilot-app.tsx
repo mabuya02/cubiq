@@ -1,11 +1,10 @@
 "use client";
 
-import Image from "next/image";
-import { type ReactNode, useState, useTransition } from "react";
+import { type ReactNode, useCallback, useState, useTransition } from "react";
 
 import { CameraScanner } from "@/components/camera-scanner";
+import { Cube3D } from "@/components/cube-3d";
 import { CubeFaceGrid } from "@/components/cube-face-grid";
-import { CubeNetPreview } from "@/components/cube-net-preview";
 import {
   CUBE_COLOR_META,
   FACE_LABELS,
@@ -13,13 +12,11 @@ import {
 } from "@/lib/cube/constants";
 import { cn } from "@/lib/cn";
 import {
-  buildFaceletString,
   createManualFaceDraft,
   createSolvedCubeFaces,
   describeMove,
   getCapturedColorFaces,
   getCompletedFaceCount,
-  getCubeColorCounts,
   getNextScanFace,
   isCompleteFaceMap,
   replaceStickerColor,
@@ -34,977 +31,636 @@ import type {
   SolveSuccess,
 } from "@/lib/cube/types";
 
-type AppStage =
-  | "landing"
-  | "instructions"
-  | "scan"
-  | "review"
-  | "summary"
-  | "guidance"
-  | "complete";
+/* ── Stages ──────────────────────────────────────────── */
+
+type Stage = "start" | "scan" | "review" | "edit" | "solve" | "done";
 
 const DEMO_FACES = createSolvedCubeFaces();
 
+/* ── Main app ────────────────────────────────────────── */
+
 export function CubePilotApp() {
-  const [stage, setStage] = useState<AppStage>("landing");
+  const [stage, setStage] = useState<Stage>("start");
   const [faces, setFaces] = useState<FaceCaptureMap>({});
   const [activeScanFace, setActiveScanFace] = useState<FaceKey>("F");
-  const [returnToSummary, setReturnToSummary] = useState(false);
-  const [draftFace, setDraftFace] = useState<FaceCapture | null>(null);
-  const [reviewStickerIndex, setReviewStickerIndex] = useState(4);
-  const [summarySelection, setSummarySelection] = useState<{
-    face: FaceKey;
-    index: number;
-  }>({
-    face: "F",
-    index: 4,
-  });
+  const [editFace, setEditFace] = useState<FaceKey>("F");
+  const [editIndex, setEditIndex] = useState(4);
   const [solveResult, setSolveResult] = useState<SolveSuccess | null>(null);
-  const [solveMessage, setSolveMessage] = useState<string | null>(null);
-  const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const [solveMsg, setSolveMsg] = useState<string | null>(null);
+  const [solveErrors, setSolveErrors] = useState<string[]>([]);
   const [isSolving, setIsSolving] = useState(false);
   const [guideIndex, setGuideIndex] = useState(0);
-  const [isPending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
 
-  const activeFace =
-    SCAN_FACE_ORDER.find((face) => face.key === activeScanFace) ??
-    SCAN_FACE_ORDER[0];
-  const capturedColorFaces = getCapturedColorFaces(faces);
-  const completedFaceCount = getCompletedFaceCount(faces);
-  const allFacesCaptured = isCompleteFaceMap(capturedColorFaces);
-  const colorCounts = getCubeColorCounts(capturedColorFaces);
-  const activeSummaryCapture = faces[summarySelection.face];
+  const colorFaces = getCapturedColorFaces(faces);
+  const completedCount = getCompletedFaceCount(faces);
+  const allDone = isCompleteFaceMap(colorFaces);
   const moves = solveResult?.moves ?? [];
   const currentMove = moves[guideIndex];
-  const progressPercent =
+  const progressPct =
     moves.length === 0
       ? 100
       : Math.round(((guideIndex + 1) / moves.length) * 100);
 
-  function beginScan() {
-    const nextFace = getNextScanFace(faces) ?? "F";
-    setActiveScanFace(nextFace);
-    setDraftFace(null);
-    setReturnToSummary(false);
+  /* ── Handlers ────────────────────────────────────── */
+
+  function startScanning() {
+    setActiveScanFace("F");
+    setFaces({});
+    setSolveResult(null);
+    setSolveMsg(null);
+    setSolveErrors([]);
+    setGuideIndex(0);
     setStage("scan");
   }
 
-  function resetSession() {
-    setStage("landing");
-    setFaces({});
-    setActiveScanFace("F");
-    setReturnToSummary(false);
-    setDraftFace(null);
-    setReviewStickerIndex(4);
-    setSummarySelection({ face: "F", index: 4 });
-    setSolveResult(null);
-    setSolveMessage(null);
-    setValidationErrors([]);
-    setGuideIndex(0);
-  }
+  const handleCapture = useCallback(
+    (colors: CubeColor[], imageDataUrl?: string) => {
+      setFaces((prev) => {
+        const nextFaces: FaceCaptureMap = {
+          ...prev,
+          [activeScanFace]: { colors, imageDataUrl },
+        };
+        const nextFace =
+          getNextScanFace(nextFaces, activeScanFace) ??
+          getNextScanFace(nextFaces);
 
-  function clearSolveFeedback() {
-    setSolveMessage(null);
-    setValidationErrors([]);
-  }
+        if (nextFace) {
+          setActiveScanFace(nextFace);
+        } else {
+          setTimeout(() => setStage("review"), 500);
+        }
 
-  function handleCapture(colors: CubeColor[], imageDataUrl?: string) {
-    setDraftFace({ colors, imageDataUrl });
-    setReviewStickerIndex(4);
-    clearSolveFeedback();
-    setStage("review");
-  }
+        return nextFaces;
+      });
+    },
+    [activeScanFace],
+  );
 
   function handleManualEntry() {
-    setDraftFace({
-      colors: createManualFaceDraft(activeScanFace, faces[activeScanFace]?.colors),
-      imageDataUrl: faces[activeScanFace]?.imageDataUrl,
-    });
-    setReviewStickerIndex(4);
-    clearSolveFeedback();
-    setStage("review");
-  }
-
-  function updateDraftSticker(color: CubeColor) {
-    if (!draftFace) {
-      return;
-    }
-
-    setDraftFace({
-      ...draftFace,
-      colors: replaceStickerColor(draftFace.colors, reviewStickerIndex, color),
-    });
-    clearSolveFeedback();
-  }
-
-  function rotateDraft(direction: "cw" | "ccw") {
-    if (!draftFace) {
-      return;
-    }
-
-    setDraftFace({
-      ...draftFace,
-      colors: rotateFaceColors(draftFace.colors, direction),
-    });
-    clearSolveFeedback();
-  }
-
-  function acceptDraftFace() {
-    if (!draftFace) {
-      return;
-    }
-
-    const nextFaces: FaceCaptureMap = {
-      ...faces,
-      [activeScanFace]: {
-        ...draftFace,
-        colors: draftFace.colors.slice(),
-      },
+    const draft: FaceCapture = {
+      colors: createManualFaceDraft(
+        activeScanFace,
+        faces[activeScanFace]?.colors,
+      ),
     };
-    const nextSequentialFace =
-      getNextScanFace(nextFaces, activeScanFace) ?? getNextScanFace(nextFaces);
+    setFaces((prev) => ({ ...prev, [activeScanFace]: draft }));
+    setEditFace(activeScanFace);
+    setEditIndex(4);
+    setStage("edit");
+  }
 
-    setFaces(nextFaces);
-    setSummarySelection({ face: activeScanFace, index: 4 });
-    setDraftFace(null);
-    clearSolveFeedback();
-
-    if (!returnToSummary && nextSequentialFace) {
-      setActiveScanFace(nextSequentialFace);
+  function acceptEdit() {
+    const nextFace =
+      getNextScanFace(faces, editFace) ?? getNextScanFace(faces);
+    if (nextFace) {
+      setActiveScanFace(nextFace);
       setStage("scan");
-      return;
+    } else {
+      setStage("review");
     }
-
-    setReturnToSummary(false);
-    setStage("summary");
-  }
-
-  function updateSummarySticker(color: CubeColor) {
-    const currentFaceCapture = faces[summarySelection.face];
-
-    if (!currentFaceCapture) {
-      return;
-    }
-
-    setFaces({
-      ...faces,
-      [summarySelection.face]: {
-        ...currentFaceCapture,
-        colors: replaceStickerColor(
-          currentFaceCapture.colors,
-          summarySelection.index,
-          color,
-        ),
-      },
-    });
-    clearSolveFeedback();
-  }
-
-  function rotateSummaryFace(face: FaceKey, direction: "cw" | "ccw") {
-    const currentFaceCapture = faces[face];
-
-    if (!currentFaceCapture) {
-      return;
-    }
-
-    setFaces({
-      ...faces,
-      [face]: {
-        ...currentFaceCapture,
-        colors: rotateFaceColors(currentFaceCapture.colors, direction),
-      },
-    });
-    clearSolveFeedback();
   }
 
   function rescanFace(face: FaceKey) {
     setActiveScanFace(face);
-    setDraftFace(null);
-    setReturnToSummary(true);
-    clearSolveFeedback();
     setStage("scan");
   }
 
-  async function solveCube() {
-    if (!allFacesCaptured) {
-      return;
-    }
+  function openFaceEditor(face: FaceKey) {
+    setEditFace(face);
+    setEditIndex(4);
+    setStage("edit");
+  }
 
+  function updateEditSticker(color: CubeColor) {
+    const capture = faces[editFace];
+    if (!capture) return;
+    setFaces((prev) => ({
+      ...prev,
+      [editFace]: {
+        ...capture,
+        colors: replaceStickerColor(capture.colors, editIndex, color),
+      },
+    }));
+  }
+
+  function rotateEditFace(dir: "cw" | "ccw") {
+    const capture = faces[editFace];
+    if (!capture) return;
+    setFaces((prev) => ({
+      ...prev,
+      [editFace]: {
+        ...capture,
+        colors: rotateFaceColors(capture.colors, dir),
+      },
+    }));
+  }
+
+  async function solveCube() {
+    if (!allDone) return;
     setIsSolving(true);
-    clearSolveFeedback();
+    setSolveMsg(null);
+    setSolveErrors([]);
 
     try {
-      const response = await fetch("/api/solve", {
+      const res = await fetch("/api/solve", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          faces: capturedColorFaces,
-        }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ faces: colorFaces }),
       });
-      const payload = (await response.json()) as SolveResponse;
+      const payload = (await res.json()) as SolveResponse;
 
-      if (!response.ok || !payload.ok) {
-        setSolveMessage(
-          payload.ok
-            ? "The cube could not be solved."
-            : payload.message,
-        );
-        setValidationErrors(payload.ok ? [] : payload.validationErrors);
+      if (!res.ok || !payload.ok) {
+        setSolveMsg(payload.ok ? "Could not solve." : payload.message);
+        setSolveErrors(payload.ok ? [] : payload.validationErrors);
         return;
       }
 
       setSolveResult(payload);
       startTransition(() => {
         setGuideIndex(0);
-        setStage(payload.moves.length === 0 ? "complete" : "guidance");
+        setStage(payload.moves.length === 0 ? "done" : "solve");
       });
     } catch {
-      setSolveMessage(
-        "The solve request failed. Check the connection and try again.",
-      );
-      setValidationErrors([
-        "If the request keeps failing, refresh the page and scan the cube again.",
-      ]);
+      setSolveMsg("Solve request failed. Check the connection.");
     } finally {
       setIsSolving(false);
     }
   }
 
-  function advanceGuide() {
-    if (guideIndex >= moves.length - 1) {
-      setStage("complete");
-      return;
-    }
-
-    setGuideIndex((currentIndex) => currentIndex + 1);
+  function resetAll() {
+    setStage("start");
+    setFaces({});
+    setSolveResult(null);
+    setSolveMsg(null);
+    setSolveErrors([]);
+    setGuideIndex(0);
   }
 
-  function retreatGuide() {
-    setGuideIndex((currentIndex) => Math.max(currentIndex - 1, 0));
-  }
-
-  const faceletPreview =
-    allFacesCaptured ? buildFaceletString(capturedColorFaces).faceletString : null;
+  /* ── Render ──────────────────────────────────────── */
 
   return (
-    <main className="relative min-h-screen overflow-hidden px-4 py-5 sm:px-6 lg:px-8">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(239,142,57,0.18),transparent_28%),radial-gradient(circle_at_top_right,rgba(58,110,216,0.16),transparent_26%),radial-gradient(circle_at_bottom_left,rgba(56,168,108,0.14),transparent_32%)]" />
-      <div className="pointer-events-none absolute inset-0 opacity-60 [background-image:linear-gradient(rgba(17,17,17,0.03)_1px,transparent_1px),linear-gradient(90deg,rgba(17,17,17,0.03)_1px,transparent_1px)] [background-size:24px_24px]" />
-
-      <div className="relative mx-auto max-w-7xl">
-        <header className="mb-6 flex flex-col gap-4 rounded-[2rem] border border-black/10 bg-white/72 px-5 py-5 shadow-[0_20px_70px_rgba(27,25,20,0.08)] backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <div>
-            <div className="text-[0.72rem] font-semibold uppercase tracking-[0.38em] text-black/45">
-              CubePilot
-            </div>
-            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-[#121212] sm:text-3xl">
-              Scan your cube. Follow the steps. Solve it.
-            </h1>
+    <main className="flex h-[100dvh] flex-col rubik-glow rubik-grid">
+      {/* ── Header ─────────────────────────────────── */}
+      <header className="flex shrink-0 items-center justify-between px-5 py-3 sm:px-8">
+        <button
+          type="button"
+          className="group flex items-center gap-2 transition"
+          onClick={resetAll}
+        >
+          {/* Tiny 2×2 cube icon */}
+          <div className="grid grid-cols-2 gap-0.5 w-5 h-5">
+            <div className="rounded-[2px] bg-[#d84a4a]" />
+            <div className="rounded-[2px] bg-[#3a6ed8]" />
+            <div className="rounded-[2px] bg-[#38a86c]" />
+            <div className="rounded-[2px] bg-[#f3c949]" />
           </div>
-          <div className="rounded-[1.4rem] border border-black/8 bg-[#f8f2e8] px-4 py-3 text-sm text-black/62">
-            Beginner-first 3x3 cube assistant with camera scan, manual correction,
-            validation, and guided moves.
-          </div>
-        </header>
+          <span className="text-sm font-bold tracking-[0.25em] uppercase text-white/90 group-hover:text-white">
+            CubePilot
+          </span>
+        </button>
 
-        {stage === "landing" ? (
-          <section className="grid gap-5 lg:grid-cols-[1.1fr_0.9fr]">
-            <article className="rounded-[2.2rem] border border-black/10 bg-[#111111] p-6 text-white shadow-[0_30px_100px_rgba(17,17,17,0.28)] sm:p-8">
-              <p className="text-[0.72rem] font-semibold uppercase tracking-[0.38em] text-white/55">
-                Guided solve flow
-              </p>
-              <h2 className="mt-4 max-w-2xl text-4xl font-semibold leading-tight tracking-tight sm:text-5xl">
-                A calm, practical cube solver for people who do not want cube
-                theory.
-              </h2>
-              <p className="mt-5 max-w-xl text-base leading-8 text-white/72 sm:text-lg">
-                CubePilot scans six faces, reconstructs the cube state, checks
-                for impossible inputs, and then walks you through each move in
-                plain language.
-              </p>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  className="inline-flex items-center justify-center rounded-full bg-[#f3c949] px-6 py-3.5 text-sm font-semibold text-[#342606] transition hover:bg-[#efc83c]"
-                  onClick={() => setStage("instructions")}
-                >
-                  Start solving
-                </button>
-                <button
-                  type="button"
-                  className="inline-flex items-center justify-center rounded-full border border-white/18 bg-white/8 px-6 py-3.5 text-sm font-medium text-white/86 transition hover:bg-white/14"
-                  onClick={() => setStage("instructions")}
-                >
-                  Learn how scanning works
-                </button>
-              </div>
-              <div className="mt-10 grid gap-3 sm:grid-cols-3">
-                {[
-                  "Scan six faces in a fixed order.",
-                  "Correct any sticker color manually.",
-                  "Follow one move at a time until solved.",
-                ].map((item) => (
+        {stage !== "start" && (
+          <div className="flex items-center gap-3">
+            {stage === "scan" && (
+              <div className="flex items-center gap-1.5">
+                {SCAN_FACE_ORDER.map((f) => (
                   <div
-                    key={item}
-                    className="rounded-[1.4rem] border border-white/12 bg-white/6 px-4 py-4 text-sm text-white/78"
-                  >
-                    {item}
-                  </div>
-                ))}
-              </div>
-            </article>
-
-            <aside className="rounded-[2.2rem] border border-black/10 bg-white/76 p-6 shadow-[0_24px_90px_rgba(17,17,17,0.1)] backdrop-blur sm:p-8">
-              <div className="mb-5 flex items-center justify-between">
-                <div>
-                  <p className="text-[0.72rem] font-semibold uppercase tracking-[0.32em] text-black/45">
-                    What you get
-                  </p>
-                  <h3 className="mt-2 text-2xl font-semibold text-[#151515]">
-                    Full cube review before solving
-                  </h3>
-                </div>
-                <div className="rounded-full border border-black/10 bg-[#f8f2e8] px-3 py-2 text-xs font-medium uppercase tracking-[0.18em] text-black/55">
-                  MVP
-                </div>
-              </div>
-
-              <CubeNetPreview faces={DEMO_FACES} />
-
-              <div className="mt-6 space-y-3 text-sm text-black/66">
-                <div className="rounded-[1.3rem] border border-black/8 bg-[#faf6ee] px-4 py-3">
-                  Automatic detection handles the first pass, but manual edits are
-                  always available.
-                </div>
-                <div className="rounded-[1.3rem] border border-black/8 bg-[#faf6ee] px-4 py-3">
-                  The solver validates color counts, centers, piece legality, and
-                  overall solvability before it gives you moves.
-                </div>
-              </div>
-            </aside>
-          </section>
-        ) : null}
-
-        {stage === "instructions" ? (
-          <section className="grid gap-5 lg:grid-cols-[0.95fr_1.05fr]">
-            <article className="rounded-[2.1rem] border border-black/10 bg-white/78 p-6 shadow-[0_24px_90px_rgba(20,20,20,0.08)] backdrop-blur sm:p-8">
-              <p className="text-[0.72rem] font-semibold uppercase tracking-[0.34em] text-black/45">
-                Before you scan
-              </p>
-              <h2 className="mt-3 text-3xl font-semibold tracking-tight text-[#171717]">
-                Keep the cube orientation strict and boring.
-              </h2>
-              <div className="mt-6 space-y-4 text-base leading-8 text-black/68">
-                <p>
-                  Scan in this exact order: Front, Right, Back, Left, Up, Down.
-                  The order is what lets the app reconstruct the cube correctly.
-                </p>
-                <p>
-                  When moving from one side face to the next, rotate the cube like
-                  a turntable. Do not spin the face around in your hands.
-                </p>
-                <p>
-                  If the camera guesses a color wrong, fix it in the review step.
-                  That correction step is part of the normal workflow.
-                </p>
-              </div>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  className="inline-flex items-center justify-center rounded-full bg-[#111111] px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-black"
-                  onClick={beginScan}
-                >
-                  Open scanner
-                </button>
-                <button
-                  type="button"
-                  className="inline-flex items-center justify-center rounded-full border border-black/10 bg-white px-6 py-3.5 text-sm font-medium text-black/68 transition hover:border-black/20"
-                  onClick={() => setStage("landing")}
-                >
-                  Back
-                </button>
-              </div>
-            </article>
-
-            <aside className="rounded-[2.1rem] border border-black/10 bg-[#111111] p-6 text-white shadow-[0_24px_90px_rgba(17,17,17,0.18)] sm:p-8">
-              <p className="text-[0.72rem] font-semibold uppercase tracking-[0.34em] text-white/45">
-                Scan order
-              </p>
-              <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                {SCAN_FACE_ORDER.map((face) => (
-                  <div
-                    key={face.key}
-                    className="rounded-[1.4rem] border border-white/12 bg-white/6 px-4 py-4"
-                  >
-                    <div className="text-xs font-semibold uppercase tracking-[0.22em] text-white/45">
-                      {face.badge}
-                    </div>
-                    <div className="mt-2 text-xl font-semibold">{face.shortTitle}</div>
-                    <p className="mt-2 text-sm leading-7 text-white/68">
-                      {face.orientationHint}
-                    </p>
-                  </div>
-                ))}
-              </div>
-            </aside>
-          </section>
-        ) : null}
-
-        {stage === "scan" ? (
-          <section className="grid gap-5 lg:grid-cols-[1.02fr_0.98fr]">
-            <div>
-              <ProgressHeader
-                completedFaceCount={completedFaceCount}
-                activeFace={activeScanFace}
-              />
-              <CameraScanner
-                face={activeFace}
-                onCapture={handleCapture}
-                onManualEntry={handleManualEntry}
-              />
-            </div>
-
-            <aside className="space-y-5">
-              <Panel
-                eyebrow="Live map"
-                title="Faces already captured"
-                body="You can rescan any face later from the final review screen."
-              >
-                <CubeNetPreview faces={capturedColorFaces} />
-              </Panel>
-
-              <Panel
-                eyebrow="Orientation"
-                title="What to keep stable"
-                body="Keep the same top edge while scanning the four side faces. For Up and Down, keep the front edge closest to you."
-              />
-            </aside>
-          </section>
-        ) : null}
-
-        {stage === "review" && draftFace ? (
-          <section className="grid gap-5 lg:grid-cols-[0.95fr_1.05fr]">
-            <article className="rounded-[2rem] border border-black/10 bg-white/78 p-6 shadow-[0_24px_90px_rgba(20,20,20,0.08)] backdrop-blur sm:p-8">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-                <div>
-                  <p className="text-[0.72rem] font-semibold uppercase tracking-[0.32em] text-black/45">
-                    Review face
-                  </p>
-                  <h2 className="mt-2 text-3xl font-semibold tracking-tight text-[#151515]">
-                    Confirm the {activeFace.shortTitle.toLowerCase()} stickers
-                  </h2>
-                </div>
-                <div className="rounded-full border border-black/10 bg-[#f8f2e8] px-4 py-2 text-sm font-medium text-black/60">
-                  Tap a sticker, then choose its color
-                </div>
-              </div>
-
-              <div className="mt-8 flex justify-center">
-                <CubeFaceGrid
-                  colors={draftFace.colors}
-                  size="lg"
-                  selectedIndex={reviewStickerIndex}
-                  onSelect={setReviewStickerIndex}
-                />
-              </div>
-
-              <div className="mt-6">
-                <StickerPalette
-                  activeColor={draftFace.colors[reviewStickerIndex]}
-                  onSelect={updateDraftSticker}
-                />
-              </div>
-
-              <div className="mt-6 flex flex-wrap gap-3">
-                <button
-                  type="button"
-                  className="rounded-full border border-black/10 bg-white px-4 py-3 text-sm font-medium text-black/70 transition hover:border-black/20"
-                  onClick={() => rotateDraft("ccw")}
-                >
-                  Rotate left
-                </button>
-                <button
-                  type="button"
-                  className="rounded-full border border-black/10 bg-white px-4 py-3 text-sm font-medium text-black/70 transition hover:border-black/20"
-                  onClick={() => rotateDraft("cw")}
-                >
-                  Rotate right
-                </button>
-              </div>
-
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  className="inline-flex flex-1 items-center justify-center rounded-full bg-[#111111] px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-black"
-                  onClick={acceptDraftFace}
-                >
-                  Save this face
-                </button>
-                <button
-                  type="button"
-                  className="inline-flex items-center justify-center rounded-full border border-black/10 bg-white px-6 py-3.5 text-sm font-medium text-black/68 transition hover:border-black/20"
-                  onClick={() => setStage("scan")}
-                >
-                  Retake
-                </button>
-              </div>
-            </article>
-
-            <aside className="space-y-5">
-              <Panel
-                eyebrow="Checkpoints"
-                title="What matters most"
-                body="The center sticker defines the face color. Edge and corner stickers are the ones most likely to create an impossible cube state if they are wrong."
-              />
-
-              {draftFace.imageDataUrl ? (
-                <Panel
-                  eyebrow="Captured image"
-                  title="Last square crop"
-                  body="This is the image region sampled for automatic color detection."
-                >
-                  <Image
-                    src={draftFace.imageDataUrl}
-                    alt={`${activeFace.shortTitle} face capture`}
-                    width={720}
-                    height={720}
-                    unoptimized
-                    className="mt-4 w-full rounded-[1.4rem] border border-black/10"
+                    key={f.key}
+                    className={cn(
+                      "w-2 h-2 rounded-full transition-all duration-300",
+                      f.key === activeScanFace
+                        ? "bg-[#f3c949] scale-125"
+                        : faces[f.key]
+                          ? "bg-white/50"
+                          : "bg-white/15",
+                    )}
                   />
-                </Panel>
-              ) : null}
-            </aside>
-          </section>
-        ) : null}
+                ))}
+              </div>
+            )}
+            <button
+              type="button"
+              className="rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+              onClick={resetAll}
+            >
+              Reset
+            </button>
+          </div>
+        )}
+      </header>
 
-        {stage === "summary" ? (
-          <section className="grid gap-5 lg:grid-cols-[1.08fr_0.92fr]">
-            <article className="rounded-[2.1rem] border border-black/10 bg-white/78 p-6 shadow-[0_24px_90px_rgba(20,20,20,0.08)] backdrop-blur sm:p-8">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-                <div>
-                  <p className="text-[0.72rem] font-semibold uppercase tracking-[0.32em] text-black/45">
-                    Final review
-                  </p>
-                  <h2 className="mt-2 text-3xl font-semibold tracking-tight text-[#151515]">
-                    Check the full cube before solving
-                  </h2>
-                </div>
-                <button
-                  type="button"
-                  className="rounded-full border border-black/10 bg-white px-5 py-3 text-sm font-medium text-black/68 transition hover:border-black/20"
-                  onClick={beginScan}
-                >
-                  Resume scanning
-                </button>
+      {/* ── Stage content ──────────────────────────── */}
+      <div className="flex-1 min-h-0 px-4 pb-4 sm:px-6 sm:pb-6">
+        {/* ── START ─────────────────────────────────── */}
+        {stage === "start" && (
+          <div className="flex h-full flex-col items-center justify-center gap-8">
+            <Cube3D faces={DEMO_FACES} size={200} />
+
+            <div className="text-center max-w-md">
+              <h1
+                className="text-4xl font-extrabold tracking-tight sm:text-5xl"
+                style={{
+                  background:
+                    "linear-gradient(135deg, #d84a4a, #ef8e39, #f3c949, #38a86c, #3a6ed8)",
+                  WebkitBackgroundClip: "text",
+                  WebkitTextFillColor: "transparent",
+                }}
+              >
+                CubePilot
+              </h1>
+              <p className="mt-3 text-base leading-relaxed text-[#b0ada6]">
+                Point your camera at each face. Colors are auto-detected in
+                real time, validated, and you get guided moves to solve it.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              className="btn-shimmer rounded-full px-10 py-4 text-sm font-bold text-[#1a1000] tracking-wide transition hover:scale-105 active:scale-100"
+              onClick={startScanning}
+            >
+              Start scanning
+            </button>
+
+            {/* Feature chips */}
+            <div className="flex flex-wrap justify-center gap-2 max-w-sm">
+              {["Auto-capture", "Color correction", "Step-by-step solve"].map(
+                (t) => (
+                  <span
+                    key={t}
+                    className="rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-[0.65rem] font-medium text-[#9a978f] tracking-wide"
+                  >
+                    {t}
+                  </span>
+                ),
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ── SCAN ──────────────────────────────────── */}
+        {stage === "scan" && (
+          <div className="grid h-full gap-4 lg:grid-cols-[1fr_1fr]">
+            {/* Camera */}
+            <CameraScanner
+              face={
+                SCAN_FACE_ORDER.find((f) => f.key === activeScanFace) ??
+                SCAN_FACE_ORDER[0]
+              }
+              onCapture={handleCapture}
+              onManualEntry={handleManualEntry}
+            />
+
+            {/* 3D Cube + info */}
+            <div className="flex flex-col items-center justify-center gap-5 rounded-2xl border border-white/8 bg-white/[0.02] p-4">
+              <Cube3D
+                faces={colorFaces}
+                activeFace={activeScanFace}
+                size={180}
+              />
+
+              <div className="text-center">
+                <p className="text-lg font-bold text-white">
+                  {FACE_LABELS[activeScanFace]} face
+                </p>
+                <p className="mt-1 text-sm text-[#8a877f]">
+                  Hold the {FACE_LABELS[activeScanFace].toLowerCase()} face
+                  toward the camera
+                </p>
               </div>
 
-              <div className="mt-8">
-                <CubeNetPreview faces={capturedColorFaces} size="md" />
-              </div>
-
-              <div className="mt-8 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                {SCAN_FACE_ORDER.map((face) => {
-                  const capture = faces[face.key];
-
+              {/* Face progress pills */}
+              <div className="flex flex-wrap justify-center gap-1.5">
+                {SCAN_FACE_ORDER.map((f) => {
+                  const done = !!faces[f.key];
+                  const active = f.key === activeScanFace;
                   return (
                     <div
-                      key={face.key}
-                      className="rounded-[1.6rem] border border-black/10 bg-[#faf7f1] p-4"
+                      key={f.key}
+                      className={cn(
+                        "rounded-full px-3 py-1 text-[0.65rem] font-bold tracking-wider uppercase transition-all duration-300",
+                        active
+                          ? "bg-[#f3c949] text-[#342606] scale-105"
+                          : done
+                            ? "bg-white/12 text-white/70"
+                            : "bg-white/[0.04] text-white/30",
+                      )}
                     >
-                      <div className="mb-3 flex items-center justify-between">
-                        <div>
-                          <div className="text-[0.7rem] font-semibold uppercase tracking-[0.24em] text-black/42">
-                            {face.key}
-                          </div>
-                          <div className="text-lg font-semibold text-[#181818]">
-                            {face.shortTitle}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          className="rounded-full border border-black/10 bg-white px-3 py-2 text-xs font-medium text-black/62 transition hover:border-black/20"
-                          onClick={() => rescanFace(face.key)}
-                        >
-                          Rescan
-                        </button>
-                      </div>
-                      <CubeFaceGrid
-                        colors={capture?.colors}
-                        selectedIndex={
-                          summarySelection.face === face.key
-                            ? summarySelection.index
-                            : null
-                        }
-                        onSelect={(index) =>
-                          setSummarySelection({ face: face.key, index })
-                        }
-                        className="mx-auto"
-                      />
-                      <div className="mt-4 flex gap-2">
-                        <button
-                          type="button"
-                          className="flex-1 rounded-full border border-black/10 bg-white px-3 py-2 text-xs font-medium text-black/62 transition hover:border-black/20"
-                          onClick={() => rotateSummaryFace(face.key, "ccw")}
-                        >
-                          Rotate left
-                        </button>
-                        <button
-                          type="button"
-                          className="flex-1 rounded-full border border-black/10 bg-white px-3 py-2 text-xs font-medium text-black/62 transition hover:border-black/20"
-                          onClick={() => rotateSummaryFace(face.key, "cw")}
-                        >
-                          Rotate right
-                        </button>
-                      </div>
+                      {f.shortTitle}
                     </div>
                   );
                 })}
               </div>
-            </article>
+            </div>
+          </div>
+        )}
 
-            <aside className="space-y-5">
-              <Panel
-                eyebrow="Active editor"
-                title={`${FACE_LABELS[summarySelection.face]} face, sticker ${
-                  summarySelection.index + 1
-                }`}
-                body="Use the palette below to correct the selected sticker."
-              >
-                {activeSummaryCapture ? (
-                  <div className="mt-4">
-                    <StickerPalette
-                      activeColor={
-                        activeSummaryCapture.colors[summarySelection.index]
-                      }
-                      onSelect={updateSummarySticker}
-                    />
-                  </div>
-                ) : null}
-              </Panel>
+        {/* ── REVIEW ────────────────────────────────── */}
+        {stage === "review" && (
+          <div className="flex h-full flex-col items-center justify-center gap-6">
+            <Cube3D
+              faces={colorFaces}
+              size={220}
+              onFaceClick={openFaceEditor}
+            />
 
-              <Panel
-                eyebrow="Counts"
-                title="Each color should appear exactly 9 times"
-                body="If a count is off, the solver will reject the cube until you correct it."
-              >
-                <div className="mt-4 grid grid-cols-2 gap-3">
-                  {(
-                    Object.entries(colorCounts) as Array<[CubeColor, number]>
-                  ).map(([color, count]) => (
-                    <div
-                      key={color}
-                      className="rounded-[1.2rem] border border-black/10 bg-white/70 px-4 py-3"
-                    >
-                      <div className="text-sm font-semibold text-[#181818]">
-                        {CUBE_COLOR_META[color].label}
-                      </div>
-                      <div className="mt-1 text-sm text-black/58">{count} / 9</div>
-                    </div>
-                  ))}
-                </div>
-              </Panel>
+            <div className="text-center max-w-sm">
+              <p className="text-base font-semibold text-white">
+                All faces captured
+              </p>
+              <p className="mt-1 text-sm text-[#8a877f]">
+                Tap any face on the cube to edit colors, or solve now.
+              </p>
+            </div>
 
-              {solveMessage ? (
-                <div className="rounded-[1.5rem] border border-[#e2c2bc] bg-[#fff4f2] p-5 text-[#854a41] shadow-[0_14px_40px_rgba(162,84,69,0.08)]">
-                  <h3 className="text-lg font-semibold">{solveMessage}</h3>
-                  {validationErrors.length > 0 ? (
-                    <ul className="mt-3 space-y-2 text-sm leading-7">
-                      {validationErrors.map((error) => (
-                        <li key={error}>{error}</li>
-                      ))}
-                    </ul>
-                  ) : null}
-                </div>
-              ) : null}
-
-              <div className="rounded-[1.8rem] border border-black/10 bg-[#111111] p-5 text-white shadow-[0_20px_70px_rgba(17,17,17,0.2)]">
-                <p className="text-[0.72rem] font-semibold uppercase tracking-[0.28em] text-white/48">
-                  Solve
-                </p>
-                <h3 className="mt-2 text-2xl font-semibold">
-                  Generate the move list
-                </h3>
-                <p className="mt-3 text-sm leading-7 text-white/68">
-                  CubePilot will validate the scan first. If anything is
-                  impossible, you will get actionable errors instead of a broken
-                  solution.
-                </p>
-                {faceletPreview ? (
-                  <div className="mt-4 rounded-[1.2rem] border border-white/12 bg-white/6 px-4 py-3 font-mono text-xs tracking-[0.18em] text-white/65">
-                    {faceletPreview}
-                  </div>
-                ) : null}
-                <button
-                  type="button"
-                  className="mt-5 inline-flex w-full items-center justify-center rounded-full bg-[#f3c949] px-6 py-3.5 text-sm font-semibold text-[#342606] transition hover:bg-[#efc83c] disabled:bg-[#d1b455]"
-                  disabled={isSolving || isPending || !allFacesCaptured}
-                  onClick={solveCube}
-                >
-                  {isSolving ? "Validating cube..." : "Solve cube"}
-                </button>
+            {solveMsg && (
+              <div className="max-w-md rounded-2xl border border-[#e05252]/30 bg-[#e05252]/8 px-5 py-4 text-sm text-[#f5a0a0]">
+                <p className="font-bold text-[#f5b0b0]">{solveMsg}</p>
+                {solveErrors.length > 0 && (
+                  <ul className="mt-2 space-y-1.5 text-xs text-[#e09090] list-disc pl-4">
+                    {solveErrors.map((e) => (
+                      <li key={e}>{e}</li>
+                    ))}
+                  </ul>
+                )}
               </div>
-            </aside>
-          </section>
-        ) : null}
+            )}
 
-        {stage === "guidance" && solveResult ? (
-          <section className="grid gap-5 lg:grid-cols-[1.04fr_0.96fr]">
-            <article className="rounded-[2.1rem] border border-black/10 bg-white/78 p-6 shadow-[0_24px_90px_rgba(20,20,20,0.08)] backdrop-blur sm:p-8">
-              <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-                <div>
-                  <p className="text-[0.72rem] font-semibold uppercase tracking-[0.32em] text-black/45">
-                    Guided solve
-                  </p>
-                  <h2 className="mt-2 text-3xl font-semibold tracking-tight text-[#151515]">
-                    Do one move, then advance
-                  </h2>
-                </div>
-                <div className="rounded-full border border-black/10 bg-[#f8f2e8] px-4 py-2 text-sm font-medium text-black/60">
-                  Step {guideIndex + 1} of {moves.length}
-                </div>
-              </div>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                className="rounded-full border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-semibold text-white/80 transition hover:bg-white/10"
+                onClick={() => {
+                  setActiveScanFace("F");
+                  setFaces({});
+                  setStage("scan");
+                }}
+              >
+                Rescan all
+              </button>
+              <button
+                type="button"
+                className="btn-shimmer rounded-full px-8 py-2.5 text-sm font-bold text-[#1a1000] transition hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
+                disabled={!allDone || isSolving}
+                onClick={solveCube}
+              >
+                {isSolving ? "Solving…" : "Solve cube"}
+              </button>
+            </div>
+          </div>
+        )}
 
-              <div className="mt-8 overflow-hidden rounded-[1.8rem] border border-black/10 bg-[#111111] p-6 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]">
-                <div className="text-[0.72rem] font-semibold uppercase tracking-[0.3em] text-white/45">
-                  Current move
-                </div>
-                <div className="mt-5 text-7xl font-semibold tracking-tight sm:text-8xl">
+        {/* ── EDIT ──────────────────────────────────── */}
+        {stage === "edit" && (
+          <EditStage
+            face={editFace}
+            colors={faces[editFace]?.colors}
+            selectedIndex={editIndex}
+            onSelectIndex={setEditIndex}
+            onChangeColor={updateEditSticker}
+            onRotate={rotateEditFace}
+            onRescan={() => rescanFace(editFace)}
+            onDone={acceptEdit}
+            allFaces={colorFaces}
+          />
+        )}
+
+        {/* ── SOLVE ─────────────────────────────────── */}
+        {stage === "solve" && solveResult && (
+          <div className="flex h-full flex-col items-center justify-center gap-5">
+            <div className="flex flex-col sm:flex-row items-center gap-6">
+              <Cube3D faces={colorFaces} size={130} />
+              <div className="text-center sm:text-left">
+                <p className="text-xs font-bold tracking-[0.3em] uppercase text-[#8a877f]">
+                  Move {guideIndex + 1} of {moves.length}
+                </p>
+                <p className="mt-2 text-7xl font-extrabold tracking-tight text-white sm:text-8xl">
                   {currentMove}
-                </div>
-                <p className="mt-5 max-w-xl text-lg leading-8 text-white/72">
+                </p>
+                <p className="mt-3 text-lg text-[#b0ada6]">
                   {describeMove(currentMove)}
                 </p>
-                <div className="mt-8 h-2 overflow-hidden rounded-full bg-white/10">
-                  <div
-                    className="h-full rounded-full bg-[#f3c949] transition-all duration-300"
-                    style={{ width: `${progressPercent}%` }}
-                  />
-                </div>
-                <div className="mt-4 flex items-center justify-between text-sm text-white/56">
-                  <span>{guideIndex} completed</span>
-                  <span>{Math.max(moves.length - guideIndex - 1, 0)} remaining</span>
-                </div>
               </div>
+            </div>
 
-              <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                <button
-                  type="button"
-                  className="inline-flex items-center justify-center rounded-full border border-black/10 bg-white px-6 py-3.5 text-sm font-medium text-black/68 transition hover:border-black/20 disabled:text-black/35"
-                  disabled={guideIndex === 0}
-                  onClick={retreatGuide}
-                >
-                  Previous move
-                </button>
-                <button
-                  type="button"
-                  className="inline-flex flex-1 items-center justify-center rounded-full bg-[#111111] px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-black"
-                  onClick={advanceGuide}
-                >
-                  {guideIndex === moves.length - 1 ? "Finish solve" : "Next move"}
-                </button>
-              </div>
-            </article>
-
-            <aside className="space-y-5">
-              <Panel
-                eyebrow="Move rail"
-                title="Full algorithm"
-                body="The active move is highlighted. You can use this lane to keep your place."
+            {/* Progress bar */}
+            <div className="w-full max-w-lg">
+              <div
+                className="h-2 overflow-hidden rounded-full"
+                style={{ backgroundColor: "rgba(255,255,255,0.08)" }}
               >
-                <div className="mt-4 flex flex-wrap gap-2">
-                  {moves.map((move, index) => (
-                    <button
-                      key={`${move}-${index}`}
-                      type="button"
-                      className={cn(
-                        "rounded-full border px-3 py-2 text-sm font-medium transition",
-                        guideIndex === index
-                          ? "border-[#111111] bg-[#111111] text-white"
-                          : index < guideIndex
-                            ? "border-black/10 bg-[#f8f2e8] text-black/62"
-                            : "border-black/10 bg-white text-black/62 hover:border-black/20",
-                      )}
-                      onClick={() => setGuideIndex(index)}
-                    >
-                      {move}
-                    </button>
-                  ))}
-                </div>
-              </Panel>
+                <div
+                  className="progress-fill h-full rounded-full"
+                  style={{
+                    width: `${progressPct}%`,
+                    background:
+                      "linear-gradient(90deg, #d84a4a, #ef8e39, #f3c949, #38a86c, #3a6ed8)",
+                  }}
+                />
+              </div>
+              <div className="mt-2 flex justify-between text-xs text-[#7a776f]">
+                <span>{guideIndex} done</span>
+                <span>
+                  {Math.max(moves.length - guideIndex - 1, 0)} remaining
+                </span>
+              </div>
+            </div>
 
-              <Panel
-                eyebrow="Reference"
-                title="Cube snapshot"
-                body="This is the scanned state that the solver used as input."
+            {/* Move rail */}
+            <div className="flex flex-wrap justify-center gap-1.5 max-w-lg">
+              {moves.map((m, i) => (
+                <button
+                  key={`${m}-${i}`}
+                  type="button"
+                  className={cn(
+                    "rounded-full px-3 py-1.5 text-xs font-semibold transition",
+                    i === guideIndex
+                      ? "bg-white text-[#0a0a0f]"
+                      : i < guideIndex
+                        ? "bg-white/12 text-white/60"
+                        : "bg-white/[0.04] text-white/35 hover:bg-white/8",
+                  )}
+                  onClick={() => setGuideIndex(i)}
+                >
+                  {m}
+                </button>
+              ))}
+            </div>
+
+            {/* Nav buttons */}
+            <div className="flex gap-3">
+              <button
+                type="button"
+                className="rounded-full border border-white/15 bg-white/5 px-6 py-2.5 text-sm font-semibold text-white/80 transition hover:bg-white/10 disabled:opacity-30"
+                disabled={guideIndex === 0}
+                onClick={() => setGuideIndex((i) => Math.max(0, i - 1))}
               >
-                <CubeNetPreview faces={capturedColorFaces} className="mt-4" />
-              </Panel>
-            </aside>
-          </section>
-        ) : null}
+                ← Previous
+              </button>
+              <button
+                type="button"
+                className="rounded-full bg-white px-7 py-2.5 text-sm font-bold text-[#0a0a0f] transition hover:bg-white/90"
+                onClick={() => {
+                  if (guideIndex >= moves.length - 1) {
+                    setStage("done");
+                  } else {
+                    setGuideIndex((i) => i + 1);
+                  }
+                }}
+              >
+                {guideIndex >= moves.length - 1 ? "Finish ✓" : "Next →"}
+              </button>
+            </div>
+          </div>
+        )}
 
-        {stage === "complete" ? (
-          <section className="grid gap-5 lg:grid-cols-[1fr_1fr]">
-            <article className="rounded-[2.2rem] border border-black/10 bg-[#111111] p-6 text-white shadow-[0_30px_100px_rgba(17,17,17,0.24)] sm:p-8">
-              <p className="text-[0.72rem] font-semibold uppercase tracking-[0.36em] text-white/45">
-                Complete
-              </p>
-              <h2 className="mt-4 text-4xl font-semibold tracking-tight sm:text-5xl">
-                {moves.length === 0 ? "Your cube was already solved." : "Cube solved."}
-              </h2>
-              <p className="mt-5 max-w-xl text-base leading-8 text-white/70 sm:text-lg">
-                {moves.length === 0
-                  ? "The scan produced a solved cube state, so there were no moves to perform."
-                  : `You followed ${moves.length} guided move${
-                      moves.length === 1 ? "" : "s"
-                    } from the validated scan.`}
-              </p>
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+        {/* ── DONE ──────────────────────────────────── */}
+        {stage === "done" && (
+          <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
+            <Cube3D faces={colorFaces} size={200} />
+            <h2
+              className="text-4xl font-extrabold tracking-tight sm:text-5xl"
+              style={{
+                background:
+                  "linear-gradient(135deg, #38a86c, #f3c949, #ef8e39)",
+                WebkitBackgroundClip: "text",
+                WebkitTextFillColor: "transparent",
+              }}
+            >
+              {moves.length === 0 ? "Already solved!" : "Cube solved!"}
+            </h2>
+            <p className="max-w-sm text-base text-[#b0ada6]">
+              {moves.length === 0
+                ? "The scanned state was already solved — no moves needed."
+                : `Completed in ${moves.length} move${moves.length === 1 ? "" : "s"}. Nice work.`}
+            </p>
+            <div className="flex gap-3">
+              <button
+                type="button"
+                className="btn-shimmer rounded-full px-8 py-3 text-sm font-bold text-[#1a1000] transition hover:scale-105"
+                onClick={startScanning}
+              >
+                Scan another cube
+              </button>
+              {moves.length > 0 && (
                 <button
                   type="button"
-                  className="inline-flex items-center justify-center rounded-full bg-[#f3c949] px-6 py-3.5 text-sm font-semibold text-[#342606] transition hover:bg-[#efc83c]"
-                  onClick={resetSession}
+                  className="rounded-full border border-white/15 bg-white/5 px-6 py-3 text-sm font-semibold text-white/80 transition hover:bg-white/10"
+                  onClick={() => setStage("solve")}
                 >
-                  Scan another cube
+                  Review moves
                 </button>
-                {moves.length > 0 ? (
-                  <button
-                    type="button"
-                    className="inline-flex items-center justify-center rounded-full border border-white/16 bg-white/8 px-6 py-3.5 text-sm font-medium text-white/82 transition hover:bg-white/14"
-                    onClick={() => setStage("guidance")}
-                  >
-                    Review the move list
-                  </button>
-                ) : null}
-              </div>
-            </article>
-
-            <aside className="rounded-[2.2rem] border border-black/10 bg-white/78 p-6 shadow-[0_24px_90px_rgba(20,20,20,0.08)] backdrop-blur sm:p-8">
-              <div className="mb-5">
-                <p className="text-[0.72rem] font-semibold uppercase tracking-[0.32em] text-black/45">
-                  Final snapshot
-                </p>
-                <h3 className="mt-2 text-2xl font-semibold text-[#151515]">
-                  The validated cube input
-                </h3>
-              </div>
-              <CubeNetPreview faces={capturedColorFaces} />
-            </aside>
-          </section>
-        ) : null}
+              )}
+            </div>
+          </div>
+        )}
       </div>
     </main>
   );
 }
 
-function ProgressHeader({
-  completedFaceCount,
-  activeFace,
+/* ── Edit stage ──────────────────────────────────────── */
+
+function EditStage({
+  face,
+  colors,
+  selectedIndex,
+  onSelectIndex,
+  onChangeColor,
+  onRotate,
+  onRescan,
+  onDone,
+  allFaces,
 }: {
-  completedFaceCount: number;
-  activeFace: FaceKey;
+  face: FaceKey;
+  colors?: CubeColor[];
+  selectedIndex: number;
+  onSelectIndex: (i: number) => void;
+  onChangeColor: (c: CubeColor) => void;
+  onRotate: (d: "cw" | "ccw") => void;
+  onRescan: () => void;
+  onDone: () => void;
+  allFaces: Partial<Record<FaceKey, CubeColor[]>>;
 }) {
   return (
-    <div className="mb-5 rounded-[1.8rem] border border-black/10 bg-white/74 p-5 shadow-[0_16px_50px_rgba(20,20,20,0.08)] backdrop-blur">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <p className="text-[0.72rem] font-semibold uppercase tracking-[0.32em] text-black/45">
-            Scan progress
-          </p>
-          <h2 className="mt-2 text-2xl font-semibold tracking-tight text-[#171717]">
-            {FACE_LABELS[activeFace]} face next
-          </h2>
-        </div>
-        <div className="rounded-full border border-black/10 bg-[#f8f2e8] px-4 py-2 text-sm font-medium text-black/60">
-          {completedFaceCount} of 6 faces saved
-        </div>
+    <div className="flex h-full items-center justify-center gap-10">
+      {/* 3D preview (desktop only) */}
+      <div className="hidden lg:block">
+        <Cube3D faces={allFaces} activeFace={face} size={160} />
       </div>
-      <div className="mt-5 flex flex-wrap gap-2">
-        {SCAN_FACE_ORDER.map((face, index) => {
-          const isDone = index < completedFaceCount;
-          const isActive = face.key === activeFace;
 
-          return (
-            <div
-              key={face.key}
-              className={cn(
-                "rounded-full border px-4 py-2 text-sm font-medium transition",
-                isActive
-                  ? "border-[#111111] bg-[#111111] text-white"
-                  : isDone
-                    ? "border-black/10 bg-[#f8f2e8] text-black/62"
-                    : "border-black/10 bg-white text-black/42",
-              )}
-            >
-              {face.shortTitle}
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
+      {/* Face editor */}
+      <div className="flex flex-col items-center gap-5">
+        <p className="text-sm font-bold tracking-[0.2em] uppercase text-[#b0ada6]">
+          Editing — {FACE_LABELS[face]}
+        </p>
 
-function Panel({
-  eyebrow,
-  title,
-  body,
-  children,
-}: {
-  eyebrow: string;
-  title: string;
-  body: string;
-  children?: ReactNode;
-}) {
-  return (
-    <div className="rounded-[2rem] border border-black/10 bg-white/78 p-6 shadow-[0_24px_90px_rgba(20,20,20,0.08)] backdrop-blur">
-      <p className="text-[0.72rem] font-semibold uppercase tracking-[0.32em] text-black/45">
-        {eyebrow}
-      </p>
-      <h3 className="mt-2 text-2xl font-semibold tracking-tight text-[#151515]">
-        {title}
-      </h3>
-      <p className="mt-3 text-sm leading-7 text-black/62">{body}</p>
-      {children}
-    </div>
-  );
-}
+        <CubeFaceGrid
+          colors={colors}
+          size="lg"
+          selectedIndex={selectedIndex}
+          onSelect={onSelectIndex}
+        />
 
-function StickerPalette({
-  activeColor,
-  onSelect,
-}: {
-  activeColor: CubeColor;
-  onSelect: (color: CubeColor) => void;
-}) {
-  return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-      {(Object.keys(CUBE_COLOR_META) as CubeColor[]).map((color) => {
-        const meta = CUBE_COLOR_META[color];
+        {/* Color palette */}
+        <div className="grid grid-cols-6 gap-2.5">
+          {(Object.keys(CUBE_COLOR_META) as CubeColor[]).map((c) => {
+            const meta = CUBE_COLOR_META[c];
+            const isActive = colors?.[selectedIndex] === c;
+            return (
+              <button
+                key={c}
+                type="button"
+                title={meta.label}
+                className={cn(
+                  "w-11 h-11 rounded-xl border-2 transition-all hover:scale-110",
+                  isActive
+                    ? "border-white scale-110 shadow-[0_0_14px_rgba(255,255,255,0.25)]"
+                    : "border-white/10 hover:border-white/30",
+                )}
+                style={{ backgroundColor: meta.fill }}
+                onClick={() => onChangeColor(c)}
+                aria-label={meta.label}
+              />
+            );
+          })}
+        </div>
 
-        return (
+        {/* Action row */}
+        <div className="flex items-center gap-2">
+          <SmallBtn onClick={() => onRotate("ccw")}>↶ Rotate</SmallBtn>
+          <SmallBtn onClick={() => onRotate("cw")}>Rotate ↷</SmallBtn>
+          <SmallBtn onClick={onRescan}>Rescan</SmallBtn>
           <button
-            key={color}
             type="button"
-            className={cn(
-              "rounded-[1.4rem] border px-4 py-4 text-left transition hover:-translate-y-0.5",
-              activeColor === color
-                ? "border-[#111111] shadow-[0_12px_28px_rgba(20,20,20,0.12)]"
-                : "border-black/10 bg-white",
-            )}
-            style={{
-              backgroundColor: meta.fill,
-              color: meta.ink,
-            }}
-            onClick={() => onSelect(color)}
+            className="btn-shimmer rounded-full px-6 py-2.5 text-xs font-bold text-[#1a1000] transition hover:scale-105"
+            onClick={onDone}
           >
-            <div className="text-sm font-semibold">{meta.label}</div>
-            <div className="mt-1 text-xs opacity-70">{color}</div>
+            Done
           </button>
-        );
-      })}
+        </div>
+      </div>
     </div>
+  );
+}
+
+/* ── Helpers ─────────────────────────────────────────── */
+
+function SmallBtn({
+  children,
+  onClick,
+}: {
+  children: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+      onClick={onClick}
+    >
+      {children}
+    </button>
   );
 }

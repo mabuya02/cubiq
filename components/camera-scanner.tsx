@@ -2,8 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 
+import { CUBE_COLOR_META } from "@/lib/cube/constants";
 import { detectFaceColors } from "@/lib/cube/color-detection";
-import { cn } from "@/lib/cn";
 import type { CubeColor, FaceConfig } from "@/lib/cube/types";
 
 interface CameraScannerProps {
@@ -14,6 +14,9 @@ interface CameraScannerProps {
 
 type CameraStatus = "requesting" | "ready" | "error";
 
+const STABILITY_NEEDED = 3;
+const SAMPLE_MS = 250;
+
 export function CameraScanner({
   face,
   onCapture,
@@ -23,7 +26,15 @@ export function CameraScanner({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [status, setStatus] = useState<CameraStatus>("requesting");
   const [error, setError] = useState<string | null>(null);
+  const [liveColors, setLiveColors] = useState<CubeColor[]>([]);
+  const [stability, setStability] = useState(0);
+  const [flash, setFlash] = useState(false);
 
+  const prevColorsRef = useRef<string>("");
+  const stabilityRef = useRef(0);
+  const capturedRef = useRef(false);
+
+  // ── Camera lifecycle ──────────────────────────────────
   useEffect(() => {
     let active = true;
     let stream: MediaStream | null = null;
@@ -32,7 +43,7 @@ export function CameraScanner({
     async function startCamera() {
       if (!navigator.mediaDevices?.getUserMedia) {
         setStatus("error");
-        setError("This browser does not expose camera access.");
+        setError("Camera access is not available in this browser.");
         return;
       }
 
@@ -50,7 +61,7 @@ export function CameraScanner({
         });
 
         if (!active || !videoElement) {
-          stream?.getTracks().forEach((track) => track.stop());
+          stream?.getTracks().forEach((t) => t.stop());
           return;
         }
 
@@ -59,137 +70,175 @@ export function CameraScanner({
         setStatus("ready");
       } catch {
         setStatus("error");
-        setError(
-          "Camera permission was denied or no camera is available. You can still enter the face manually.",
-        );
+        setError("Camera permission denied. You can enter the face manually.");
       }
     }
+
+    capturedRef.current = false;
+    stabilityRef.current = 0;
+    prevColorsRef.current = "";
+    setStability(0);
+    setLiveColors([]);
+    setFlash(false);
 
     void startCamera();
 
     return () => {
       active = false;
-      stream?.getTracks().forEach((track) => track.stop());
-
-      if (videoElement) {
-        videoElement.srcObject = null;
-      }
+      stream?.getTracks().forEach((t) => t.stop());
+      if (videoElement) videoElement.srcObject = null;
     };
   }, [face.key]);
 
-  function handleCapture() {
-    const video = videoRef.current;
-    const canvas = canvasRef.current;
+  // ── Auto-capture sampling loop ────────────────────────
+  useEffect(() => {
+    if (status !== "ready") return;
 
-    if (!video || !canvas || video.videoWidth === 0 || video.videoHeight === 0) {
-      setError("The camera preview is not ready yet. Give it a moment and try again.");
-      return;
-    }
+    const interval = setInterval(() => {
+      if (capturedRef.current) return;
 
-    const squareSize = Math.floor(Math.min(video.videoWidth, video.videoHeight) * 0.72);
-    const sourceX = Math.floor((video.videoWidth - squareSize) / 2);
-    const sourceY = Math.floor((video.videoHeight - squareSize) / 2);
-    canvas.width = squareSize;
-    canvas.height = squareSize;
-    const context = canvas.getContext("2d");
+      const video = videoRef.current;
+      const canvas = canvasRef.current;
+      if (!video || !canvas || video.videoWidth === 0 || video.videoHeight === 0)
+        return;
 
-    if (!context) {
-      setError("The browser could not open a capture canvas for this scan.");
-      return;
-    }
+      const squareSize = Math.floor(
+        Math.min(video.videoWidth, video.videoHeight) * 0.72,
+      );
+      const sx = Math.floor((video.videoWidth - squareSize) / 2);
+      const sy = Math.floor((video.videoHeight - squareSize) / 2);
+      canvas.width = squareSize;
+      canvas.height = squareSize;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return;
 
-    context.drawImage(
-      video,
-      sourceX,
-      sourceY,
-      squareSize,
-      squareSize,
-      0,
-      0,
-      squareSize,
-      squareSize,
-    );
+      ctx.drawImage(video, sx, sy, squareSize, squareSize, 0, 0, squareSize, squareSize);
+      const stickers = detectFaceColors(ctx, squareSize);
+      const colors = stickers.map((s) => s.color);
+      const key = colors.join(",");
 
-    const stickers = detectFaceColors(context, squareSize);
+      setLiveColors(colors);
 
-    onCapture(
-      stickers.map((sticker) => sticker.color),
-      canvas.toDataURL("image/jpeg", 0.86),
-    );
-  }
+      if (key === prevColorsRef.current) {
+        stabilityRef.current += 1;
+      } else {
+        stabilityRef.current = 1;
+        prevColorsRef.current = key;
+      }
+
+      setStability(stabilityRef.current);
+
+      if (stabilityRef.current >= STABILITY_NEEDED) {
+        capturedRef.current = true;
+        setFlash(true);
+        const imageDataUrl = canvas.toDataURL("image/jpeg", 0.86);
+        setTimeout(() => {
+          onCapture(colors, imageDataUrl);
+        }, 420);
+      }
+    }, SAMPLE_MS);
+
+    return () => clearInterval(interval);
+  }, [status, face.key, onCapture]);
+
+  const pct = Math.min(stability / STABILITY_NEEDED, 1);
+  const circumference = 2 * Math.PI * 22;
+  const dashOffset = circumference * (1 - pct);
 
   return (
-    <div className="rounded-[2rem] border border-black/10 bg-white/78 p-4 shadow-[0_24px_60px_rgba(29,28,24,0.11)] backdrop-blur">
-      <div className="mb-4 flex items-center justify-between gap-4">
-        <div>
-          <p className="text-[0.72rem] font-semibold uppercase tracking-[0.32em] text-black/45">
-            {face.badge}
-          </p>
-          <h3 className="mt-1 text-2xl font-semibold text-[#141414]">
-            {face.title}
-          </h3>
-        </div>
-        <div className="rounded-full border border-black/10 bg-[#f4efe3] px-3 py-2 text-xs font-medium text-black/60">
-          {status === "ready" ? "Camera ready" : "Preparing camera"}
-        </div>
-      </div>
+    <div className="relative flex flex-col h-full">
+      {/* Camera feed */}
+      <div className="relative flex-1 min-h-0 overflow-hidden rounded-2xl border border-white/8 bg-black">
+        <video
+          ref={videoRef}
+          className="absolute inset-0 h-full w-full object-cover"
+          muted
+          playsInline
+        />
 
-      <div className="relative overflow-hidden rounded-[1.8rem] border border-black/10 bg-[#111111] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
-        <div className="relative aspect-[4/5] w-full">
-          <video
-            ref={videoRef}
-            className="absolute inset-0 h-full w-full object-cover"
-            muted
-            playsInline
-          />
-          <div className="absolute inset-x-0 top-0 flex items-center justify-between bg-gradient-to-b from-black/50 to-transparent px-4 py-4 text-xs font-medium tracking-[0.18em] text-white/82 uppercase">
-            <span>{face.shortTitle}</span>
-            <span>Align the 3x3 grid</span>
-          </div>
-          <div className="absolute left-1/2 top-1/2 aspect-square w-[72%] -translate-x-1/2 -translate-y-1/2 rounded-[1.6rem] border border-white/70 bg-white/5 p-3 shadow-[0_0_0_999px_rgba(0,0,0,0.28)] backdrop-blur-[1px]">
-            <div className="grid h-full grid-cols-3 gap-2">
-              {Array.from({ length: 9 }, (_, index) => (
+        {/* Grid overlay with live detected colors */}
+        <div className="absolute left-1/2 top-1/2 aspect-square w-[72%] -translate-x-1/2 -translate-y-1/2 p-1">
+          <div className="grid h-full grid-cols-3 gap-1.5">
+            {Array.from({ length: 9 }, (_, i) => {
+              const color = liveColors[i];
+              const meta = color ? CUBE_COLOR_META[color] : null;
+              return (
                 <div
-                  key={index}
-                  className="rounded-[0.85rem] border border-dashed border-white/55 bg-white/[0.08]"
+                  key={i}
+                  className={`scan-overlay-cell ${meta ? "scan-overlay-cell--detected" : ""}`}
+                  style={
+                    meta
+                      ? { backgroundColor: `${meta.fill}66`, borderColor: meta.fill }
+                      : undefined
+                  }
                 />
-              ))}
-            </div>
+              );
+            })}
           </div>
         </div>
-      </div>
 
-      <div className="mt-4 rounded-[1.4rem] border border-black/8 bg-[#faf6ee] px-4 py-3">
-        <p className="text-sm font-medium text-[#171717]">{face.instruction}</p>
-        <p className="mt-1 text-sm text-black/60">{face.orientationHint}</p>
-      </div>
-
-      {error ? (
-        <div className="mt-4 rounded-[1.2rem] border border-[#e9c8c2] bg-[#fff4f2] px-4 py-3 text-sm text-[#88453b]">
-          {error}
+        {/* Top bar */}
+        <div className="absolute inset-x-0 top-0 flex items-center justify-between bg-gradient-to-b from-black/70 to-transparent px-4 py-3 text-xs font-semibold tracking-[0.2em] uppercase text-white/80">
+          <span>{face.shortTitle}</span>
+          <span>{face.badge}</span>
         </div>
-      ) : null}
 
-      <div className="mt-5 flex flex-col gap-3 sm:flex-row">
+        {/* Stability ring — bottom right */}
+        <div className="absolute bottom-3 right-3 flex items-center gap-2">
+          <svg width="52" height="52" viewBox="0 0 52 52" className="drop-shadow-lg">
+            <circle
+              cx="26"
+              cy="26"
+              r="22"
+              fill="rgba(0,0,0,0.55)"
+              stroke="rgba(255,255,255,0.12)"
+              strokeWidth="3"
+            />
+            <circle
+              cx="26"
+              cy="26"
+              r="22"
+              fill="none"
+              stroke={pct >= 1 ? "#3ecf8e" : "#f3c949"}
+              strokeWidth="3"
+              strokeLinecap="round"
+              strokeDasharray={circumference}
+              strokeDashoffset={dashOffset}
+              className="stability-ring"
+              transform="rotate(-90 26 26)"
+            />
+            <text
+              x="26"
+              y="28"
+              textAnchor="middle"
+              fill="white"
+              fontSize="11"
+              fontWeight="600"
+            >
+              {pct >= 1 ? "✓" : `${Math.round(pct * 100)}%`}
+            </text>
+          </svg>
+        </div>
+
+        {/* Capture flash */}
+        {flash && <div className="capture-flash absolute inset-0 rounded-2xl" />}
+      </div>
+
+      {/* Bottom info bar */}
+      <div className="mt-2 flex items-center justify-between gap-3 px-1">
+        <p className="text-xs text-[#b0ada6] leading-relaxed">
+          {status === "error"
+            ? error
+            : stability < 2
+              ? face.instruction
+              : "Hold steady…"}
+        </p>
         <button
           type="button"
-          className={cn(
-            "inline-flex flex-1 items-center justify-center rounded-full px-5 py-3.5 text-sm font-semibold transition",
-            status === "ready"
-              ? "bg-[#111111] text-white hover:bg-black"
-              : "bg-black/10 text-black/38",
-          )}
-          disabled={status !== "ready"}
-          onClick={handleCapture}
-        >
-          Capture face
-        </button>
-        <button
-          type="button"
-          className="inline-flex items-center justify-center rounded-full border border-black/10 bg-white px-5 py-3.5 text-sm font-medium text-black/70 transition hover:border-black/25 hover:bg-white/90"
+          className="shrink-0 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-[0.65rem] font-semibold text-white/80 transition hover:bg-white/10"
           onClick={onManualEntry}
         >
-          Enter this face manually
+          Manual
         </button>
       </div>
 

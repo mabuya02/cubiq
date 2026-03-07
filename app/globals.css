@@ -1,10 +1,18 @@
 @import "tailwindcss";
 
 :root {
-  --background: #efe7da;
-  --foreground: #171717;
-  --surface: rgba(255, 255, 255, 0.72);
-  --surface-strong: #fffdf8;
+  --background: #0a0a0f;
+  --foreground: #f0eeea;
+  --surface: rgba(255, 255, 255, 0.06);
+  --accent: #f3c949;
+
+  /* Rubik's palette */
+  --cube-white: #f6f2e9;
+  --cube-yellow: #f3c949;
+  --cube-red: #d84a4a;
+  --cube-orange: #ef8e39;
+  --cube-blue: #3a6ed8;
+  --cube-green: #38a86c;
 }
 
 @theme inline {
@@ -19,29 +27,127 @@
 }
 
 html {
-  color-scheme: light;
+  color-scheme: dark;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-space-grotesk), sans-serif;
-  min-height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
 }
 
 ::selection {
-  background: rgba(243, 201, 73, 0.55);
-  color: #111111;
+  background: rgba(243, 201, 73, 0.4);
+  color: #ffffff;
 }
 
-button,
-input,
-textarea,
-select {
+button, input, textarea, select {
   font: inherit;
 }
 
 img {
   display: block;
   max-width: 100%;
+}
+
+/* ── Rubik's gradient backgrounds ──────────────────── */
+
+.rubik-glow {
+  background:
+    radial-gradient(ellipse at 10% 20%, rgba(239, 142, 57, 0.12) 0%, transparent 50%),
+    radial-gradient(ellipse at 90% 15%, rgba(58, 110, 216, 0.12) 0%, transparent 50%),
+    radial-gradient(ellipse at 85% 85%, rgba(56, 168, 108, 0.10) 0%, transparent 50%),
+    radial-gradient(ellipse at 15% 80%, rgba(216, 74, 74, 0.10) 0%, transparent 50%),
+    radial-gradient(ellipse at 50% 50%, rgba(243, 201, 73, 0.06) 0%, transparent 60%);
+}
+
+.rubik-grid {
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+/* ── Scan overlay cells ──────────────────────────────── */
+
+.scan-overlay-cell {
+  border-radius: 6px;
+  border: 2px dashed rgba(255, 255, 255, 0.4);
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.scan-overlay-cell--detected {
+  border-style: solid;
+  border-color: rgba(255, 255, 255, 0.65);
+}
+
+/* ── Stability ring ──────────────────────────────────── */
+
+.stability-ring {
+  transition: stroke-dashoffset 0.25s ease;
+}
+
+/* ── Auto-capture flash ──────────────────────────────── */
+
+@keyframes capture-flash {
+  0% { opacity: 0.7; }
+  100% { opacity: 0; }
+}
+
+.capture-flash {
+  animation: capture-flash 0.45s ease-out forwards;
+  background: #3ecf8e;
+  pointer-events: none;
+}
+
+/* ── Progress bar fill ───────────────────────────────── */
+
+.progress-fill {
+  transition: width 0.35s ease;
+}
+
+/* ── Rubik's gradient border ─────────────────────────── */
+
+.rubik-border {
+  position: relative;
+}
+.rubik-border::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    var(--cube-red),
+    var(--cube-orange),
+    var(--cube-yellow),
+    var(--cube-green),
+    var(--cube-blue)
+  );
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* ── Shimmer animation on CTA ────────────────────────── */
+
+@keyframes shimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.btn-shimmer {
+  background-size: 200% 100%;
+  background-image: linear-gradient(
+    110deg,
+    var(--cube-yellow) 0%,
+    #ffe58a 25%,
+    var(--cube-yellow) 50%,
+    #ffe58a 75%,
+    var(--cube-yellow) 100%
+  );
+  animation: shimmer 3s ease-in-out infinite;
 }
