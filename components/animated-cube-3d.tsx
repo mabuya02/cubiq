@@ -275,7 +275,7 @@ export function AnimatedCube3D({
   const cubieSize = Math.max(26, Math.round(size / 3.15));
   const half = cubieSize / 2;
   const unit = cubieSize * 1.02;
-  const wrapperSize = Math.round(size * 2.06);
+  const wrapperSize = Math.round(size * 1.7);
   const faceRadius = Math.max(5, Math.round(cubieSize * 0.2));
   const stickerInset = Math.max(3, Math.round(cubieSize * 0.11));
   const stickerRadius = Math.max(4, Math.round(cubieSize * 0.18));
@@ -463,7 +463,7 @@ export function AnimatedCube3D({
 
       {moveSpec && badgeMeta && (
         <div
-          className="absolute bottom-3 left-1/2 -translate-x-1/2 rounded-full px-3.5 py-1.5 text-[0.68rem] font-bold uppercase tracking-[0.24em]"
+          className="absolute -bottom-1 left-1/2 -translate-x-1/2 rounded-full px-3 py-1 text-[0.6rem] sm:text-[0.68rem] font-bold uppercase tracking-[0.24em] whitespace-nowrap z-10"
           style={{
             color: badgeMeta.ink,
             backgroundColor: `${badgeMeta.fill}e6`,

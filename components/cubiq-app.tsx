@@ -1084,8 +1084,8 @@ function SolveStage({
   const [replayKey, setReplayKey] = useState(0);
 
   return (
-    <div className="stage-enter flex min-h-full w-full items-center justify-center py-2 sm:py-4 lg:py-6">
-      <div className="w-full max-w-4xl">
+    <div className="stage-enter flex min-h-[80dvh] sm:min-h-full w-full items-center justify-center py-4 sm:py-4 lg:py-6">
+      <div className="w-full max-w-4xl mx-auto">
         <section
           className="relative overflow-hidden rounded-[20px] sm:rounded-[30px] border border-white/10"
           style={{
@@ -1113,7 +1113,7 @@ function SolveStage({
             />
           </div>
 
-          <div className="p-3 sm:p-5 lg:p-6">
+          <div className="p-4 sm:p-5 lg:p-6">
             {/* Header row */}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 sm:gap-3">
@@ -1144,7 +1144,7 @@ function SolveStage({
             </div>
 
             {/* Main content: cube + move info side by side on lg, stacked on mobile */}
-            <div className="mt-3 sm:mt-5 flex flex-col lg:flex-row lg:items-stretch lg:gap-6">
+            <div className="mt-4 sm:mt-5 flex flex-col lg:flex-row lg:items-stretch lg:gap-6">
               {/* Cube area */}
               <div className="flex flex-col items-center justify-center lg:w-[45%] shrink-0">
                 <div className="sm:hidden w-full flex justify-center">
@@ -1177,7 +1177,7 @@ function SolveStage({
               </div>
 
               {/* Move info area */}
-              <div className="mt-4 lg:mt-0 flex-1 flex flex-col min-w-0">
+              <div className="mt-5 lg:mt-0 flex-1 flex flex-col min-w-0">
                 {/* Move notation */}
                 <p className="text-5xl font-black tracking-[-0.06em] text-white sm:text-6xl">
                   {moveMeta.moveLabel}
@@ -1190,7 +1190,7 @@ function SolveStage({
                 </p>
 
                 {/* Stats row */}
-                <div className="mt-3 sm:mt-5 grid grid-cols-3 gap-1.5 sm:gap-2">
+                <div className="mt-4 sm:mt-5 grid grid-cols-3 gap-2 sm:gap-2">
                   {[
                     { label: "Done", value: String(doneMoves) },
                     { label: "Remaining", value: String(remainingMoves) },
@@ -1211,7 +1211,7 @@ function SolveStage({
                 </div>
 
                 {/* Navigation buttons */}
-                <div className="mt-3 sm:mt-5 flex gap-2 sm:gap-3">
+                <div className="mt-4 sm:mt-5 flex gap-2 sm:gap-3">
                   <button
                     type="button"
                     className="flex-1 sm:flex-none rounded-full border border-white/12 bg-white/[0.04] px-4 py-2.5 sm:px-6 sm:py-3 text-xs sm:text-sm font-semibold text-white/82 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-35"
@@ -1335,8 +1335,11 @@ function ReviewStage({
       {solveMsg && (
         <div className="w-full max-w-md rounded-2xl border border-[#e05252]/30 bg-[#e05252]/8 px-5 py-4 text-sm text-[#f5a0a0]">
           <p className="font-bold text-[#f5b0b0]">{solveMsg}</p>
+          <p className="mt-2 text-xs text-[#e09090]/80">
+            This usually means one or more sticker colors were entered incorrectly. Tap &quot;Edit faces&quot; to fix the colors, or tap any face on the 3D cube above.
+          </p>
           {solveErrors.length > 0 && (
-            <ul className="mt-2 space-y-1.5 text-xs text-[#e09090] list-disc pl-4">
+            <ul className="mt-3 space-y-1.5 text-xs text-[#e09090] list-disc pl-4">
               {solveErrors.map((e, i) => (
                 <li key={i}>{e}</li>
               ))}
@@ -1346,6 +1349,13 @@ function ReviewStage({
       )}
 
       <div className="flex flex-wrap justify-center gap-3">
+        <button
+          type="button"
+          className="rounded-full border border-white/15 bg-white/5 px-6 py-2.5 text-sm font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+          onClick={() => onFaceClick("F")}
+        >
+          Edit faces
+        </button>
         <button
           type="button"
           className="ui-accent-fill rounded-full px-8 py-2.5 text-sm font-bold transition hover:scale-105 disabled:opacity-50 disabled:hover:scale-100"
