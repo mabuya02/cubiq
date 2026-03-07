@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { type ReactNode, useCallback, useState, useTransition } from "react";
 
 import { CameraScanner } from "@/components/camera-scanner";
@@ -16,7 +17,6 @@ import {
   createManualFaceDraft,
   describeMove,
   getCapturedColorFaces,
-  getCompletedFaceCount,
   getNextScanFace,
   isCompleteFaceMap,
   replaceStickerColor,
@@ -52,7 +52,6 @@ export function CubiqApp() {
   const [, startTransition] = useTransition();
 
   const colorFaces = getCapturedColorFaces(faces);
-  const completedCount = getCompletedFaceCount(faces);
   const allDone = isCompleteFaceMap(colorFaces);
   const moves = solveResult?.moves ?? [];
   const currentMove = moves[guideIndex];
@@ -199,9 +198,9 @@ export function CubiqApp() {
   /* ── Render ──────────────────────────────────────── */
 
   return (
-    <main className="flex h-[100dvh] flex-col rubik-glow rubik-grid">
+    <main className="flex min-h-[100dvh] flex-col overflow-hidden rubik-glow rubik-grid">
       {/* ── Header ─────────────────────────────────── */}
-      <header className="flex shrink-0 items-center justify-between px-5 py-3 sm:px-8">
+      <header className="flex shrink-0 items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
         <button
           type="button"
           className="group flex items-center gap-2 transition"
@@ -250,14 +249,17 @@ export function CubiqApp() {
       </header>
 
       {/* ── Stage content ──────────────────────────── */}
-      <div className="flex-1 min-h-0 px-4 pb-4 sm:px-6 sm:pb-6">
+      <div className="flex-1 min-h-0 overflow-y-auto px-4 pb-5 sm:px-6 sm:pb-6">
         {/* ── START ─────────────────────────────────── */}
         {stage === "start" && (
-          <div className="flex h-full flex-col items-center justify-center gap-8">
-            <HeroCube size={200} />
+          <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 pt-8 pb-4 sm:gap-8 sm:pt-12 sm:pb-6">
+            <HeroCube
+              size={200}
+              className="scale-[0.72] sm:scale-[0.88] lg:scale-100"
+            />
 
             <div
-              className="text-center max-w-md hero-fade-in"
+              className="hero-fade-in w-full max-w-md px-2 text-center sm:px-0"
               style={{ animationDelay: "1.6s" }}
             >
               <h1
@@ -265,24 +267,24 @@ export function CubiqApp() {
               >
                 Cubiq
               </h1>
-              <p className="mt-3 text-base leading-relaxed text-[#b0ada6]">
-                Point your camera at each face. Colors are auto-detected in
-                real time, validated, and you get guided moves to solve it.
+              <p className="mt-3 text-sm leading-relaxed text-[#b0ada6] sm:text-base">
+                Take a photo of each face. Colors are read from those shots,
+                validated, and turned into a guided solve sequence.
               </p>
             </div>
 
             <button
               type="button"
-              className="ui-accent-fill hero-fade-in rounded-full px-10 py-4 text-sm font-bold tracking-wide transition hover:scale-105 active:scale-100"
+              className="ui-accent-fill hero-fade-in w-full max-w-[17rem] rounded-full px-10 py-4 text-sm font-bold tracking-wide transition hover:scale-105 active:scale-100 sm:w-auto"
               style={{ animationDelay: "2.0s" }}
               onClick={startScanning}
             >
-              Start scanning
+              Start capture
             </button>
 
             {/* Feature chips */}
-            <div className="flex flex-wrap justify-center gap-2 max-w-sm">
-              {["Auto-capture", "Color correction", "Step-by-step solve"].map(
+            <div className="flex max-w-[22rem] flex-wrap justify-center gap-2 sm:max-w-sm">
+              {["Photo capture", "Color correction", "Step-by-step solve"].map(
                 (t, i) => (
                   <span
                     key={t}
@@ -304,9 +306,10 @@ export function CubiqApp() {
 
         {/* ── SCAN ──────────────────────────────────── */}
         {stage === "scan" && (
-          <div className="grid h-full gap-4 lg:grid-cols-[1fr_1fr]">
+          <div className="stage-enter grid gap-4 lg:h-full lg:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)]">
             {/* Camera */}
             <CameraScanner
+              key={activeScanFace}
               face={
                 SCAN_FACE_ORDER.find((f) => f.key === activeScanFace) ??
                 SCAN_FACE_ORDER[0]
@@ -316,8 +319,9 @@ export function CubiqApp() {
             />
 
             {/* 3D Cube + info */}
-            <div className="flex flex-col items-center justify-center gap-5 rounded-2xl border border-white/8 bg-white/[0.02] p-4">
+            <div className="flex min-h-[18rem] flex-col items-center justify-center gap-5 rounded-2xl border border-white/8 bg-white/[0.02] p-4 sm:p-5">
               <Cube3D
+                key={activeScanFace}
                 faces={colorFaces}
                 activeFace={activeScanFace}
                 size={180}
@@ -328,8 +332,8 @@ export function CubiqApp() {
                   {FACE_LABELS[activeScanFace]} face
                 </p>
                 <p className="mt-1 text-sm text-[#8a877f]">
-                  Hold the {FACE_LABELS[activeScanFace].toLowerCase()} face
-                  toward the camera
+                  Center the {FACE_LABELS[activeScanFace].toLowerCase()} face
+                  and capture a photo
                 </p>
               </div>
 
@@ -361,7 +365,7 @@ export function CubiqApp() {
 
         {/* ── REVIEW ────────────────────────────────── */}
         {stage === "review" && (
-          <div className="flex h-full flex-col items-center justify-center gap-6">
+          <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 py-6">
             <Cube3D
               faces={colorFaces}
               size={220}
@@ -370,7 +374,7 @@ export function CubiqApp() {
 
             <div className="text-center max-w-sm">
               <p className="text-base font-semibold text-white">
-                All faces captured
+                All face photos captured
               </p>
               <p className="mt-1 text-sm text-[#8a877f]">
                 Tap any face on the cube to edit colors, or solve now.
@@ -390,7 +394,7 @@ export function CubiqApp() {
               </div>
             )}
 
-            <div className="flex gap-3">
+            <div className="flex flex-wrap justify-center gap-3">
               <button
                 type="button"
                 className="rounded-full border border-white/15 bg-white/5 px-5 py-2.5 text-sm font-semibold text-white/80 transition hover:bg-white/10"
@@ -426,19 +430,20 @@ export function CubiqApp() {
             onRescan={() => rescanFace(editFace)}
             onDone={acceptEdit}
             allFaces={colorFaces}
+            imageDataUrl={faces[editFace]?.imageDataUrl}
           />
         )}
 
         {/* ── SOLVE ─────────────────────────────────── */}
         {stage === "solve" && solveResult && (
-          <div className="flex h-full flex-col items-center justify-center gap-5">
-            <div className="flex flex-col sm:flex-row items-center gap-6">
+          <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-4 py-4 sm:gap-5">
+            <div className="flex w-full max-w-3xl flex-col items-center gap-5 sm:flex-row sm:gap-6">
               <Cube3D faces={colorFaces} size={130} />
               <div className="text-center sm:text-left">
                 <p className="text-xs font-bold tracking-[0.3em] uppercase text-[#8a877f]">
                   Move {guideIndex + 1} of {moves.length}
                 </p>
-                <p className="mt-2 text-7xl font-extrabold tracking-tight text-white sm:text-8xl">
+                <p className="mt-2 text-6xl font-extrabold tracking-tight text-white sm:text-8xl">
                   {currentMove}
                 </p>
                 <p className="mt-3 text-lg text-[#b0ada6]">
@@ -490,7 +495,7 @@ export function CubiqApp() {
             </div>
 
             {/* Nav buttons */}
-            <div className="flex gap-3">
+            <div className="flex flex-wrap justify-center gap-3">
               <button
                 type="button"
                 className="rounded-full border border-white/15 bg-white/5 px-6 py-2.5 text-sm font-semibold text-white/80 transition hover:bg-white/10 disabled:opacity-30"
@@ -518,19 +523,19 @@ export function CubiqApp() {
 
         {/* ── DONE ──────────────────────────────────── */}
         {stage === "done" && (
-          <div className="flex h-full flex-col items-center justify-center gap-6 text-center">
+          <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 py-6 text-center">
             <Cube3D faces={colorFaces} size={200} />
             <h2
               className="ui-accent-text text-4xl font-extrabold tracking-tight sm:text-5xl"
             >
               {moves.length === 0 ? "Already solved!" : "Cube solved!"}
             </h2>
-            <p className="max-w-sm text-base text-[#b0ada6]">
+            <p className="max-w-sm px-2 text-base text-[#b0ada6]">
               {moves.length === 0
                 ? "The scanned state was already solved — no moves needed."
                 : `Completed in ${moves.length} move${moves.length === 1 ? "" : "s"}. Nice work.`}
             </p>
-            <div className="flex gap-3">
+            <div className="flex flex-wrap justify-center gap-3">
               <button
                 type="button"
                 className="ui-accent-fill rounded-full px-8 py-3 text-sm font-bold transition hover:scale-105"
@@ -567,6 +572,7 @@ function EditStage({
   onRescan,
   onDone,
   allFaces,
+  imageDataUrl,
 }: {
   face: FaceKey;
   colors?: CubeColor[];
@@ -577,19 +583,33 @@ function EditStage({
   onRescan: () => void;
   onDone: () => void;
   allFaces: Partial<Record<FaceKey, CubeColor[]>>;
+  imageDataUrl?: string;
 }) {
   return (
-    <div className="flex h-full items-center justify-center gap-10">
+    <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 py-4 lg:flex-row lg:gap-10">
       {/* 3D preview (desktop only) */}
       <div className="hidden lg:block">
-        <Cube3D faces={allFaces} activeFace={face} size={160} />
+        <Cube3D key={face} faces={allFaces} activeFace={face} size={160} />
       </div>
 
       {/* Face editor */}
-      <div className="flex flex-col items-center gap-5">
+      <div className="flex w-full max-w-xl flex-col items-center gap-5">
         <p className="text-sm font-bold tracking-[0.2em] uppercase text-[#b0ada6]">
           Editing — {FACE_LABELS[face]}
         </p>
+
+        {imageDataUrl && (
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/30">
+            <Image
+              src={imageDataUrl}
+              alt={`${FACE_LABELS[face]} face capture`}
+              width={176}
+              height={176}
+              unoptimized
+              className="h-36 w-36 object-cover sm:h-44 sm:w-44"
+            />
+          </div>
+        )}
 
         <CubeFaceGrid
           colors={colors}
@@ -599,7 +619,7 @@ function EditStage({
         />
 
         {/* Color palette */}
-        <div className="grid grid-cols-6 gap-2.5">
+        <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
           {(Object.keys(CUBE_COLOR_META) as CubeColor[]).map((c) => {
             const meta = CUBE_COLOR_META[c];
             const isActive = colors?.[selectedIndex] === c;
@@ -623,7 +643,7 @@ function EditStage({
         </div>
 
         {/* Action row */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-center gap-2">
           <SmallBtn onClick={() => onRotate("ccw")}>↶ Rotate</SmallBtn>
           <SmallBtn onClick={() => onRotate("cw")}>Rotate ↷</SmallBtn>
           <SmallBtn onClick={onRescan}>Rescan</SmallBtn>

@@ -83,6 +83,16 @@ img {
     linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
     linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
   background-size: 40px 40px;
+  animation: grid-drift 30s linear infinite;
+}
+
+@keyframes grid-drift {
+  0% {
+    background-position: 0 0, 0 0;
+  }
+  100% {
+    background-position: 0 40px, 40px 0;
+  }
 }
 
 /* ── Scan overlay cells ──────────────────────────────── */
@@ -182,17 +192,33 @@ img {
 
 /* ── Hero cube (start screen) ────────────────────────── */
 
-@keyframes hero-rotate {
-  0%   { transform: rotateX(-25deg) rotateY(0deg); }
-  25%  { transform: rotateX(-32deg) rotateY(90deg); }
-  50%  { transform: rotateX(-25deg) rotateY(180deg); }
-  75%  { transform: rotateX(-32deg) rotateY(270deg); }
-  100% { transform: rotateX(-25deg) rotateY(360deg); }
+@keyframes hero-sway {
+  0%, 100% {
+    transform: rotateX(-24deg) rotateY(36deg) rotateZ(0deg);
+  }
+  25% {
+    transform: rotateX(-30deg) rotateY(44deg) rotateZ(-3deg);
+  }
+  50% {
+    transform: rotateX(-20deg) rotateY(28deg) rotateZ(2deg);
+  }
+  75% {
+    transform: rotateX(-27deg) rotateY(40deg) rotateZ(-2deg);
+  }
 }
 
 @keyframes hero-float {
   0%, 100% { transform: translateY(0); }
-  50%      { transform: translateY(-10px); }
+  50%      { transform: translateY(-12px); }
+}
+
+@keyframes hero-drift {
+  0%, 100% {
+    transform: translateX(0) translateY(0);
+  }
+  50% {
+    transform: translateX(10px) translateY(6px);
+  }
 }
 
 @keyframes hero-glow-pulse {
@@ -205,7 +231,7 @@ img {
   display: flex;
   align-items: center;
   justify-content: center;
-  animation: hero-float 6s ease-in-out infinite;
+  animation: hero-float 8.5s ease-in-out infinite;
   transform-style: preserve-3d;
 }
 
@@ -231,12 +257,17 @@ img {
   align-items: center;
   justify-content: center;
   transform-style: preserve-3d;
+  animation: hero-drift 18s ease-in-out infinite;
 }
 
 .hero-cube-scene {
   position: relative;
   transform-style: preserve-3d;
-  animation: hero-rotate 22s linear infinite;
+  /* No animation by default — robot/scatter control transform inline */
+}
+
+.hero-cube-scene--swaying {
+  animation: hero-sway 16s ease-in-out infinite;
 }
 
 .hero-cubie {
@@ -271,4 +302,19 @@ img {
 
 .animate-fade-up {
   animation: fade-up 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+@keyframes stage-enter {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.stage-enter {
+  animation: stage-enter 0.65s cubic-bezier(0.22, 1, 0.36, 1) both;
 }

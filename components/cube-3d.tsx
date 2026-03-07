@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { CUBE_COLOR_META } from "@/lib/cube/constants";
 import type { CubeColor, FaceColorMap, FaceKey } from "@/lib/cube/types";
@@ -68,11 +68,6 @@ export function Cube3D({
   const [drag, setDrag] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const pointerRef = useRef({ down: false, startX: 0, startY: 0, baseX: 0, baseY: 0 });
-
-  // Reset drag offset when the active face changes
-  useEffect(() => {
-    setDrag({ x: 0, y: 0 });
-  }, [activeFace]);
 
   function onPointerDown(e: React.PointerEvent) {
     pointerRef.current = {

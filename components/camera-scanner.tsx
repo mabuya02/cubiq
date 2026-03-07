@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import { useEffect, useRef, useState } from "react";
 
 import { CUBE_COLOR_META } from "@/lib/cube/constants";
@@ -14,12 +15,12 @@ interface CameraScannerProps {
 
 type CameraStatus = "requesting" | "ready" | "error";
 
-/** Consecutive matching frames needed to auto-capture */
-const STABILITY_NEEDED = 4;
-/** Milliseconds between samples */
-const SAMPLE_MS = 300;
-/** Warm-up frames to skip after camera starts (lets user position cube) */
-const WARMUP_FRAMES = 6;
+interface PhotoCapture {
+  colors: CubeColor[];
+  imageDataUrl: string;
+  isValid: boolean;
+  message: string;
+}
 
 export function CameraScanner({
   face,
@@ -28,17 +29,11 @@ export function CameraScanner({
 }: CameraScannerProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const flashTimeoutRef = useRef<number | null>(null);
   const [status, setStatus] = useState<CameraStatus>("requesting");
   const [error, setError] = useState<string | null>(null);
-  const [liveColors, setLiveColors] = useState<CubeColor[]>([]);
-  const [stability, setStability] = useState(0);
   const [flash, setFlash] = useState(false);
-  const [warmedUp, setWarmedUp] = useState(false);
-
-  const prevColorsRef = useRef<string>("");
-  const stabilityRef = useRef(0);
-  const capturedRef = useRef(false);
-  const warmupCountRef = useRef(0);
+  const [photoCapture, setPhotoCapture] = useState<PhotoCapture | null>(null);
 
   // ── Camera lifecycle ──────────────────────────────────
   useEffect(() => {
@@ -67,7 +62,7 @@ export function CameraScanner({
         });
 
         if (!active || !videoElement) {
-          stream?.getTracks().forEach((t) => t.stop());
+          stream?.getTracks().forEach((track) => track.stop());
           return;
         }
 
@@ -80,110 +75,120 @@ export function CameraScanner({
       }
     }
 
-    capturedRef.current = false;
-    stabilityRef.current = 0;
-    warmupCountRef.current = 0;
-    prevColorsRef.current = "";
-    setStability(0);
-    setLiveColors([]);
-    setFlash(false);
-    setWarmedUp(false);
-
     void startCamera();
 
     return () => {
       active = false;
-      stream?.getTracks().forEach((t) => t.stop());
+      if (flashTimeoutRef.current !== null) {
+        window.clearTimeout(flashTimeoutRef.current);
+      }
+      stream?.getTracks().forEach((track) => track.stop());
       if (videoElement) videoElement.srcObject = null;
     };
-  }, [face.key]);
+  }, []);
 
-  // ── Auto-capture sampling loop ────────────────────────
-  useEffect(() => {
+  function readCurrentFrame() {
+    const video = videoRef.current;
+    const canvas = canvasRef.current;
+
+    if (!video || !canvas || video.videoWidth === 0 || video.videoHeight === 0) {
+      return null;
+    }
+
+    const squareSize = Math.floor(
+      Math.min(video.videoWidth, video.videoHeight) * 0.72,
+    );
+    const sx = Math.floor((video.videoWidth - squareSize) / 2);
+    const sy = Math.floor((video.videoHeight - squareSize) / 2);
+
+    canvas.width = squareSize;
+    canvas.height = squareSize;
+
+    const context = canvas.getContext("2d");
+    if (!context) return null;
+
+    context.drawImage(
+      video,
+      sx,
+      sy,
+      squareSize,
+      squareSize,
+      0,
+      0,
+      squareSize,
+      squareSize,
+    );
+
+    return {
+      context,
+      imageDataUrl: canvas.toDataURL("image/jpeg", 0.92),
+      squareSize,
+    };
+  }
+
+  function triggerFlash() {
+    setFlash(true);
+    if (flashTimeoutRef.current !== null) {
+      window.clearTimeout(flashTimeoutRef.current);
+    }
+    flashTimeoutRef.current = window.setTimeout(() => setFlash(false), 220);
+  }
+
+  function takePhoto() {
     if (status !== "ready") return;
 
-    const interval = setInterval(() => {
-      if (capturedRef.current) return;
+    setError(null);
+    const frame = readCurrentFrame();
+    if (!frame) {
+      setError("Camera frame unavailable. Try again.");
+      return;
+    }
 
-      const video = videoRef.current;
-      const canvas = canvasRef.current;
-      if (!video || !canvas || video.videoWidth === 0 || video.videoHeight === 0)
-        return;
+    const detection = detectFaceColors(frame.context, frame.squareSize);
+    const colors = detection.stickers.map((sticker) => sticker.color);
+    const isValid = detection.isConfidentFace && new Set(colors).size >= 2;
 
-      const squareSize = Math.floor(
-        Math.min(video.videoWidth, video.videoHeight) * 0.72,
-      );
-      const sx = Math.floor((video.videoWidth - squareSize) / 2);
-      const sy = Math.floor((video.videoHeight - squareSize) / 2);
-      canvas.width = squareSize;
-      canvas.height = squareSize;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
+    triggerFlash();
 
-      ctx.drawImage(video, sx, sy, squareSize, squareSize, 0, 0, squareSize, squareSize);
-      const stickers = detectFaceColors(ctx, squareSize);
-      const colors = stickers.map((s) => s.color);
-      const key = colors.join(",");
+    setPhotoCapture({
+      colors: isValid ? colors : [],
+      imageDataUrl: frame.imageDataUrl,
+      isValid,
+      message: isValid
+        ? "Photo captured. Check the detected colors, then use this photo."
+        : detection.hint ??
+          "Cube face not detected. Retake the photo with one full face centered in the grid.",
+    });
+  }
 
-      setLiveColors(colors);
+  function retakePhoto() {
+    setError(null);
+    setPhotoCapture(null);
+  }
 
-      // Warm-up: skip the first N frames so the user has time to position cube
-      if (warmupCountRef.current < WARMUP_FRAMES) {
-        warmupCountRef.current += 1;
-        if (warmupCountRef.current >= WARMUP_FRAMES) {
-          setWarmedUp(true);
-        }
-        // Still show live preview, just don't count stability
-        prevColorsRef.current = key;
-        return;
-      }
+  function usePhoto() {
+    if (!photoCapture?.isValid) return;
+    onCapture(photoCapture.colors, photoCapture.imageDataUrl);
+  }
 
-      // Check if detected colors seem plausible (not a blank surface)
-      // A blank wall/table gives all 9 cells the same color with
-      // no real sticker contrast — reject that.
-      const uniqueColors = new Set(colors).size;
-      if (uniqueColors < 2) {
-        // Uniform surface — reset stability, don't count
-        stabilityRef.current = 0;
-        prevColorsRef.current = key;
-        setStability(0);
-        return;
-      }
-
-      if (key === prevColorsRef.current) {
-        stabilityRef.current += 1;
-      } else {
-        stabilityRef.current = 1;
-        prevColorsRef.current = key;
-      }
-
-      setStability(stabilityRef.current);
-
-      if (stabilityRef.current >= STABILITY_NEEDED) {
-        capturedRef.current = true;
-        setFlash(true);
-        const imageDataUrl = canvas.toDataURL("image/jpeg", 0.86);
-        setTimeout(() => {
-          onCapture(colors, imageDataUrl);
-        }, 420);
-      }
-    }, SAMPLE_MS);
-
-    return () => clearInterval(interval);
-  }, [status, face.key, onCapture]);
-
-  const pct = Math.min(stability / STABILITY_NEEDED, 1);
-  const circumference = 2 * Math.PI * 22;
-  const dashOffset = circumference * (1 - pct);
-
-  const statusLabel = !warmedUp
-    ? "Position the cube…"
-    : stability < 2
-      ? face.instruction
-      : "Hold steady…";
+  const previewColors = photoCapture?.colors ?? [];
+  const primaryMessage =
+    status === "error"
+      ? error
+      : photoCapture?.message ??
+        error ??
+        "Center one full cube face inside the guide, then take a photo.";
+  const secondaryMessage =
+    status === "error" || Boolean(error)
+      ? null
+      : photoCapture
+        ? photoCapture.isValid
+          ? "This face will be constructed from the captured photo, not the live preview."
+          : "Retake the shot so the full face is flat to the camera and the sticker gaps are visible."
+        : `${face.instruction} ${face.orientationHint}`;
 
   return (
-    <div className="relative flex flex-col h-full">
+    <div className="relative flex min-h-[22rem] flex-col lg:h-full lg:min-h-0">
       {/* Camera feed */}
       <div className="relative flex-1 min-h-0 overflow-hidden rounded-2xl border border-white/8 bg-black">
         <video
@@ -193,15 +198,26 @@ export function CameraScanner({
           playsInline
         />
 
-        {/* Grid overlay with live detected colors */}
+        {photoCapture && (
+          <Image
+            src={photoCapture.imageDataUrl}
+            alt={`${face.title} capture`}
+            fill
+            unoptimized
+            sizes="(max-width: 1024px) 100vw, 60vw"
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        )}
+
+        {/* Grid overlay */}
         <div className="absolute left-1/2 top-1/2 aspect-square w-[72%] -translate-x-1/2 -translate-y-1/2 p-1">
           <div className="grid h-full grid-cols-3 gap-1.5">
-            {Array.from({ length: 9 }, (_, i) => {
-              const color = liveColors[i];
+            {Array.from({ length: 9 }, (_, index) => {
+              const color = previewColors[index];
               const meta = color ? CUBE_COLOR_META[color] : null;
               return (
                 <div
-                  key={i}
+                  key={index}
                   className={`scan-overlay-cell ${meta ? "scan-overlay-cell--detected" : ""}`}
                   style={
                     meta
@@ -216,49 +232,22 @@ export function CameraScanner({
 
         {/* Top bar */}
         <div
-          className="absolute inset-x-0 top-0 flex items-center justify-between px-4 py-3 text-xs font-semibold tracking-[0.2em] uppercase"
-          style={{ background: "linear-gradient(to bottom, rgba(0,0,0,0.7), transparent)", color: "rgba(255,255,255,0.85)" }}
+          className="absolute inset-x-0 top-0 flex items-center justify-between px-4 py-3 text-[0.65rem] font-semibold tracking-[0.2em] uppercase sm:text-xs"
+          style={{
+            background:
+              "linear-gradient(to bottom, rgba(0,0,0,0.7), transparent)",
+            color: "rgba(255,255,255,0.85)",
+          }}
         >
           <span>{face.shortTitle}</span>
-          <span>{face.badge}</span>
+          <span>{photoCapture ? "Photo review" : face.badge}</span>
         </div>
 
-        {/* Stability ring — bottom right */}
-        {warmedUp && (
-          <div className="absolute bottom-3 right-3 flex items-center gap-2">
-            <svg width="52" height="52" viewBox="0 0 52 52" className="drop-shadow-lg">
-              <circle
-                cx="26"
-                cy="26"
-                r="22"
-                fill="rgba(0,0,0,0.55)"
-                stroke="rgba(255,255,255,0.12)"
-                strokeWidth="3"
-              />
-              <circle
-                cx="26"
-                cy="26"
-                r="22"
-                fill="none"
-                stroke={pct >= 1 ? "#3ecf8e" : "#f3c949"}
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeDasharray={circumference}
-                strokeDashoffset={dashOffset}
-                className="stability-ring"
-                transform="rotate(-90 26 26)"
-              />
-              <text
-                x="26"
-                y="28"
-                textAnchor="middle"
-                fill="white"
-                fontSize="11"
-                fontWeight="600"
-              >
-                {pct >= 1 ? "✓" : `${Math.round(pct * 100)}%`}
-              </text>
-            </svg>
+        {status !== "ready" && !photoCapture && (
+          <div className="absolute inset-0 flex items-center justify-center bg-black/55 px-6 text-center text-sm text-white/85">
+            {status === "requesting"
+              ? "Opening camera…"
+              : error ?? "Camera unavailable."}
           </div>
         )}
 
@@ -267,18 +256,65 @@ export function CameraScanner({
       </div>
 
       {/* Bottom info bar */}
-      <div className="mt-2 flex items-center justify-between gap-3 px-1">
-        <p className="text-xs leading-relaxed" style={{ color: "#b0ada6" }}>
-          {status === "error" ? error : statusLabel}
-        </p>
-        <button
-          type="button"
-          className="shrink-0 rounded-full px-3.5 py-1.5 text-[0.65rem] font-semibold transition"
-          style={{ border: "1px solid rgba(255,255,255,0.15)", backgroundColor: "rgba(255,255,255,0.05)", color: "rgba(255,255,255,0.8)" }}
-          onClick={onManualEntry}
-        >
-          Manual
-        </button>
+      <div className="mt-2 flex flex-col gap-3 px-1">
+        <div>
+          <p className="text-xs leading-relaxed" style={{ color: "#b0ada6" }}>
+            {primaryMessage}
+          </p>
+          {secondaryMessage && (
+            <p className="mt-1 text-[0.7rem] leading-relaxed text-white/45">
+              {secondaryMessage}
+            </p>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {photoCapture ? (
+            <>
+              <button
+                type="button"
+                className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+                onClick={retakePhoto}
+              >
+                Retake
+              </button>
+              {photoCapture.isValid && (
+                <button
+                  type="button"
+                  className="ui-accent-fill rounded-full px-5 py-2 text-xs font-bold tracking-wide transition hover:scale-105 active:scale-100"
+                  onClick={usePhoto}
+                >
+                  Use photo
+                </button>
+              )}
+              <button
+                type="button"
+                className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+                onClick={onManualEntry}
+              >
+                Manual
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="rounded-full border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
+                onClick={onManualEntry}
+              >
+                Manual
+              </button>
+              <button
+                type="button"
+                className="ui-accent-fill rounded-full px-5 py-2 text-xs font-bold tracking-wide transition hover:scale-105 active:scale-100 disabled:opacity-40 disabled:hover:scale-100"
+                disabled={status !== "ready"}
+                onClick={takePhoto}
+              >
+                Take photo
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       <canvas ref={canvasRef} className="hidden" />
