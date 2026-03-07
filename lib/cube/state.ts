@@ -107,7 +107,9 @@ export function createManualFaceDraft(face: FaceKey, existing?: CubeColor[]) {
     return existing.slice();
   }
 
-  return Array.from({ length: 9 }, () => DEFAULT_FACE_COLOR_BY_FACE[face]);
+  // Start with the correct center color pre-filled, others need to be entered
+  const centerColor = DEFAULT_FACE_COLOR_BY_FACE[face];
+  return Array.from({ length: 9 }, (_, i) => i === 4 ? centerColor : centerColor);
 }
 
 export function createSolvedCubeFaces() {

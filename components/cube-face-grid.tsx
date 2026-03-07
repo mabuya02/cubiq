@@ -1,6 +1,20 @@
 import { CUBE_COLOR_META } from "@/lib/cube/constants";
 import { cn } from "@/lib/cn";
-import type { CubeColor } from "@/lib/cube/types";
+import type { CubeColor, FaceKey } from "@/lib/cube/types";
+
+/**
+ * Index mapping to align grid display with 3D cube viewing angle.
+ * Maps visual position (0-8) to data index.
+ * Standard grid: 0 1 2 / 3 4 5 / 6 7 8
+ */
+const FACE_INDEX_MAP: Record<FaceKey, number[]> = {
+  F: [0, 1, 2, 3, 4, 5, 6, 7, 8], // No change
+  R: [2, 5, 8, 1, 4, 7, 0, 3, 6], // Rotate 90° CW
+  B: [8, 7, 6, 5, 4, 3, 2, 1, 0], // Rotate 180°
+  L: [6, 3, 0, 7, 4, 1, 8, 5, 2], // Rotate 90° CCW
+  U: [0, 1, 2, 3, 4, 5, 6, 7, 8], // No change
+  D: [6, 7, 8, 3, 4, 5, 0, 1, 2], // Flip vertically
+};
 
 interface CubeFaceGridProps {
   colors?: CubeColor[];
@@ -9,6 +23,8 @@ interface CubeFaceGridProps {
   onSelect?: (index: number) => void;
   className?: string;
   disabled?: boolean;
+  lockedIndices?: number[];
+  face?: FaceKey;
 }
 
 const SIZE_STYLES = {
@@ -30,8 +46,11 @@ export function CubeFaceGrid({
   onSelect,
   className,
   disabled = false,
+  lockedIndices = [],
+  face = "F",
 }: CubeFaceGridProps) {
   const interactive = Boolean(onSelect) && !disabled;
+  const indexMap = FACE_INDEX_MAP[face];
 
   return (
     <div
@@ -41,14 +60,18 @@ export function CubeFaceGrid({
         className,
       )}
     >
-      {Array.from({ length: 9 }, (_, index) => {
-        const color = colors?.[index];
+      {Array.from({ length: 9 }, (_, visualIndex) => {
+        const dataIndex = indexMap[visualIndex];
+        const color = colors?.[dataIndex];
         const meta = color ? CUBE_COLOR_META[color] : null;
+        const isLocked = lockedIndices.includes(dataIndex);
+        const isSelected = selectedIndex === dataIndex;
         const sharedClassName = cn(
           "border transition-transform duration-150",
           CELL_STYLES[size],
-          interactive && "cursor-pointer hover:-translate-y-0.5",
-          selectedIndex === index &&
+          interactive && !isLocked && "cursor-pointer hover:-translate-y-0.5",
+          isLocked && "opacity-80",
+          isSelected &&
             "ring-2 ring-[#f3c949] ring-offset-2 ring-offset-transparent",
         );
         const style = meta
@@ -63,18 +86,18 @@ export function CubeFaceGrid({
               color: "#ffffff",
             };
 
-        if (!interactive) {
-          return <div key={index} className={sharedClassName} style={style} />;
+        if (!interactive || isLocked) {
+          return <div key={visualIndex} className={sharedClassName} style={style} />;
         }
 
         return (
           <button
-            key={index}
+            key={visualIndex}
             type="button"
             className={sharedClassName}
             style={style}
-            onClick={() => onSelect?.(index)}
-            aria-label={`Sticker ${index + 1}${meta ? `, ${meta.label}` : ""}`}
+            onClick={() => onSelect?.(dataIndex)}
+            aria-label={`Sticker ${dataIndex + 1}${meta ? `, ${meta.label}` : ""}`}
           />
         );
       })}

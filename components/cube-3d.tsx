@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 
-import { CUBE_COLOR_META } from "@/lib/cube/constants";
+import { CUBE_COLOR_META, DEFAULT_FACE_COLOR_BY_FACE } from "@/lib/cube/constants";
 import type { CubeColor, FaceColorMap, FaceKey } from "@/lib/cube/types";
 
 interface Cube3DProps {
@@ -172,7 +172,9 @@ export function Cube3D({
             >
               {Array.from({ length: 9 }, (_, i) => {
                 const color: CubeColor | undefined = colors?.[i];
-                const meta = color ? CUBE_COLOR_META[color] : null;
+                // Always show the center color (index 4) even if face not yet filled
+                const displayColor = color ?? (i === 4 ? DEFAULT_FACE_COLOR_BY_FACE[face] : undefined);
+                const meta = displayColor ? CUBE_COLOR_META[displayColor] : null;
 
                 return (
                   <div

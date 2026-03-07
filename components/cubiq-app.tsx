@@ -10,6 +10,7 @@ import { CubeFaceGrid } from "@/components/cube-face-grid";
 import { HeroCube } from "@/components/hero-cube";
 import {
   CUBE_COLOR_META,
+  DEFAULT_FACE_COLOR_BY_FACE,
   FACE_LABELS,
   SCAN_FACE_ORDER,
 } from "@/lib/cube/constants";
@@ -48,12 +49,13 @@ export function CubiqApp() {
   const [faces, setFaces] = useState<FaceCaptureMap>({});
   const [activeScanFace, setActiveScanFace] = useState<FaceKey>("F");
   const [editFace, setEditFace] = useState<FaceKey>("F");
-  const [editIndex, setEditIndex] = useState(4);
+  const [editIndex, setEditIndex] = useState(0);
   const [solveResult, setSolveResult] = useState<SolveSuccess | null>(null);
   const [solveMsg, setSolveMsg] = useState<string | null>(null);
   const [solveErrors, setSolveErrors] = useState<string[]>([]);
   const [isSolving, setIsSolving] = useState(false);
   const [guideIndex, setGuideIndex] = useState(0);
+  const [manualMode, setManualMode] = useState(false);
   const [, startTransition] = useTransition();
 
   const colorFaces = getCapturedColorFaces(faces);
@@ -67,14 +69,20 @@ export function CubiqApp() {
 
   /* ── Handlers ────────────────────────────────────── */
 
-  function startScanning() {
-    setActiveScanFace("F");
-    setFaces({});
+  function startManualEntry() {
+    const firstFace: FaceKey = "F";
+    setActiveScanFace(firstFace);
+    setFaces({
+      [firstFace]: { colors: createManualFaceDraft(firstFace) },
+    });
+    setEditFace(firstFace);
+    setEditIndex(0);
     setSolveResult(null);
     setSolveMsg(null);
     setSolveErrors([]);
     setGuideIndex(0);
-    setStage("scan");
+    setManualMode(true);
+    setStage("edit");
   }
 
   const handleCapture = useCallback(
@@ -109,7 +117,8 @@ export function CubiqApp() {
     };
     setFaces((prev) => ({ ...prev, [activeScanFace]: draft }));
     setEditFace(activeScanFace);
-    setEditIndex(4);
+    setEditIndex(0);
+    setManualMode(true);
     setStage("edit");
   }
 
@@ -118,7 +127,17 @@ export function CubiqApp() {
       getNextScanFace(faces, editFace) ?? getNextScanFace(faces);
     if (nextFace) {
       setActiveScanFace(nextFace);
-      setStage("scan");
+      if (manualMode) {
+        // Stay in manual mode - create draft for next face
+        const draft: FaceCapture = {
+          colors: createManualFaceDraft(nextFace),
+        };
+        setFaces((prev) => ({ ...prev, [nextFace]: draft }));
+        setEditFace(nextFace);
+        setEditIndex(0);
+      } else {
+        setStage("scan");
+      }
     } else {
       setStage("review");
     }
@@ -131,7 +150,7 @@ export function CubiqApp() {
 
   function openFaceEditor(face: FaceKey) {
     setEditFace(face);
-    setEditIndex(4);
+    setEditIndex(0);
     setStage("edit");
   }
 
@@ -282,7 +301,7 @@ export function CubiqApp() {
               type="button"
               className="ui-accent-fill hero-fade-in w-full max-w-[17rem] rounded-full px-10 py-4 text-sm font-bold tracking-wide transition hover:scale-105 active:scale-100 sm:w-auto"
               style={{ animationDelay: "2.0s" }}
-              onClick={startScanning}
+              onClick={startManualEntry}
             >
               Start capture
             </button>
@@ -389,13 +408,12 @@ export function CubiqApp() {
         {/* ── EDIT ──────────────────────────────────── */}
         {stage === "edit" && (
           <EditStage
+            key={editFace}
             face={editFace}
             colors={faces[editFace]?.colors}
             selectedIndex={editIndex}
             onSelectIndex={setEditIndex}
             onChangeColor={updateEditSticker}
-            onRotate={rotateEditFace}
-            onRescan={() => rescanFace(editFace)}
             onDone={acceptEdit}
             allFaces={colorFaces}
             imageDataUrl={faces[editFace]?.imageDataUrl}
@@ -512,9 +530,9 @@ export function CubiqApp() {
               <button
                 type="button"
                 className="ui-accent-fill rounded-full px-8 py-3 text-sm font-bold transition hover:scale-105"
-                onClick={startScanning}
+                onClick={startManualEntry}
               >
-                Scan another cube
+                New cube
               </button>
               {moves.length > 0 && (
                 <button
@@ -541,8 +559,6 @@ function EditStage({
   selectedIndex,
   onSelectIndex,
   onChangeColor,
-  onRotate,
-  onRescan,
   onDone,
   allFaces,
   imageDataUrl,
@@ -552,24 +568,54 @@ function EditStage({
   selectedIndex: number;
   onSelectIndex: (i: number) => void;
   onChangeColor: (c: CubeColor) => void;
-  onRotate: (d: "cw" | "ccw") => void;
-  onRescan: () => void;
   onDone: () => void;
   allFaces: Partial<Record<FaceKey, CubeColor[]>>;
   imageDataUrl?: string;
 }) {
-  return (
-    <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 py-4 lg:flex-row lg:gap-10">
-      {/* 3D preview (desktop only) */}
-      <div className="hidden lg:block">
-        <Cube3D key={face} faces={allFaces} activeFace={face} size={160} />
-      </div>
+  const [isExiting, setIsExiting] = useState(false);
+  const expectedCenterColor = DEFAULT_FACE_COLOR_BY_FACE[face];
+  const expectedMeta = CUBE_COLOR_META[expectedCenterColor];
 
-      {/* Face editor */}
-      <div className="flex w-full max-w-xl flex-col items-center gap-5">
+  // Real-time color count tracking
+  const colorCounts = getCubeColorCounts(allFaces as FaceColorMap);
+
+  function handleDone() {
+    setIsExiting(true);
+    setTimeout(() => {
+      onDone();
+    }, 350);
+  }
+
+  return (
+    <div className={cn(
+      "flex flex-1 items-center justify-center py-4",
+      isExiting ? "face-exit" : "face-enter"
+    )}>
+      <div className="flex flex-col items-center gap-4 lg:flex-row lg:gap-10">
+        {/* 3D preview - visible on all screens */}
+        <div className="flex shrink-0 flex-col items-center gap-3">
+          <Cube3D key={face} faces={allFaces} activeFace={face} size={140} className="lg:scale-110" />
+          <p className="max-w-[180px] text-center text-[10px] leading-tight text-white/50">
+            Hold your cube matching this orientation
+          </p>
+        </div>
+
+        {/* Face editor */}
+        <div className="flex flex-col items-center gap-4">
         <p className="text-sm font-bold tracking-[0.2em] uppercase text-[#b0ada6]">
           Editing — {FACE_LABELS[face]}
         </p>
+
+        {/* Center color hint */}
+        <div className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-xs text-white/70">
+          <div
+            className="h-4 w-4 rounded-sm"
+            style={{ backgroundColor: expectedMeta.fill, border: `1px solid ${expectedMeta.border}` }}
+          />
+          <span>
+            Center sticker should be <strong className="text-white/90">{expectedMeta.label}</strong>
+          </span>
+        </div>
 
         {imageDataUrl && (
           <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/30">
@@ -579,7 +625,7 @@ function EditStage({
               width={176}
               height={176}
               unoptimized
-              className="h-36 w-36 object-cover sm:h-44 sm:w-44"
+              className="h-32 w-32 object-cover sm:h-40 sm:w-40"
             />
           </div>
         )}
@@ -589,45 +635,62 @@ function EditStage({
           size="lg"
           selectedIndex={selectedIndex}
           onSelect={onSelectIndex}
+          lockedIndices={[4]}
+          face={face}
         />
 
-        {/* Color palette */}
-        <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
+        {/* Color palette with live counts */}
+        <div className="grid grid-cols-6 gap-2">
           {(Object.keys(CUBE_COLOR_META) as CubeColor[]).map((c) => {
             const meta = CUBE_COLOR_META[c];
             const isActive = colors?.[selectedIndex] === c;
+            const count = colorCounts[c];
+            const diff = count - 9;
+            const hasIssue = diff !== 0;
             return (
-              <button
-                key={c}
-                type="button"
-                title={meta.label}
-                className={cn(
-                  "w-11 h-11 rounded-xl border-2 transition-all hover:scale-110",
-                  isActive
-                    ? "border-white scale-110 shadow-[0_0_14px_rgba(255,255,255,0.25)]"
-                    : "border-white/10 hover:border-white/30",
+              <div key={c} className="relative">
+                <button
+                  type="button"
+                  title={`${meta.label}: ${count}/9`}
+                  className={cn(
+                    "w-10 h-10 rounded-xl border-2 transition-all hover:scale-110",
+                    isActive
+                      ? "border-white scale-110 shadow-[0_0_14px_rgba(255,255,255,0.25)]"
+                      : "border-white/10 hover:border-white/30",
+                  )}
+                  style={{ backgroundColor: meta.fill }}
+                  onClick={() => onChangeColor(c)}
+                  aria-label={`${meta.label}: ${count} of 9`}
+                />
+                {hasIssue && (
+                  <span
+                    className={cn(
+                      "absolute -top-1.5 -right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9px] font-bold",
+                      diff > 0
+                        ? "bg-red-500/90 text-white"
+                        : "bg-amber-500/90 text-black"
+                    )}
+                  >
+                    {diff > 0 ? `+${diff}` : diff}
+                  </span>
                 )}
-                style={{ backgroundColor: meta.fill }}
-                onClick={() => onChangeColor(c)}
-                aria-label={meta.label}
-              />
+              </div>
             );
           })}
         </div>
 
         {/* Action row */}
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <SmallBtn onClick={() => onRotate("ccw")}>↶ Rotate</SmallBtn>
-          <SmallBtn onClick={() => onRotate("cw")}>Rotate ↷</SmallBtn>
-          <SmallBtn onClick={onRescan}>Rescan</SmallBtn>
           <button
             type="button"
-            className="ui-accent-fill rounded-full px-6 py-2.5 text-xs font-bold transition hover:scale-105"
-            onClick={onDone}
+            className="ui-accent-fill rounded-full px-6 py-2.5 text-xs font-bold transition hover:scale-105 disabled:opacity-50"
+            onClick={handleDone}
+            disabled={isExiting}
           >
             Done
           </button>
         </div>
+      </div>
       </div>
     </div>
   );
