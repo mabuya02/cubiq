@@ -16,7 +16,7 @@ const monoFont = IBM_Plex_Mono({
 export const metadata: Metadata = {
   title: "Cubiq",
   description:
-    "Scan a 3x3 Rubik's Cube, correct the colors, validate the state, and follow a guided solve one move at a time.",
+    "Enter the colors of a 3x3 Rubik's Cube, validate the state, and follow a guided solve one move at a time.",
 };
 
 export default function RootLayout({

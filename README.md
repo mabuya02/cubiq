@@ -1,10 +1,8 @@
 <div align="center">
 
-<img src="public/demo.gif" alt="Cubiq Demo" width="100%" />
-
 # Cubiq
 
-**Scan → Edit → Solve**
+**Enter → Review → Solve**
 
 [Getting Started](#-getting-started) · [Features](#-features) · [Tech Stack](#-tech-stack) · [Contributing](#-contributing)
 
@@ -14,10 +12,10 @@
 
 ## ✨ Features
 
-- **Real-time camera scanning** — HSV-based color detection with median-of-channels sampling
-- **Auto-capture** — Face locks in after 3 stable consecutive frames
+- **Manual color entry** — Match each face to your cube using the sticker grid and color palette
 - **Interactive 3D cube** — CSS 3D-transformed, drag-to-rotate, click-to-edit
-- **Manual color editing** — Tap stickers, rotate faces, or rescan individual sides
+- **Color correction** — Tap stickers, rotate faces, and review color counts
+- **Saved progress** — Resume your entry or guided solution after reloading
 - **Server-side solving** — Kociemba two-phase algorithm via [`cubejs`](https://github.com/nicbarker/cubejs)
 - **Step-by-step guide** — Navigate moves with descriptions and a progress bar
 - **Fully responsive** — Works on mobile, tablet, and desktop
@@ -49,7 +47,7 @@ pnpm install
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) — for best results, use a mobile device with a rear camera.
+Open [http://localhost:3000](http://localhost:3000). Choose **Enter cube colors**, match each face, then review and solve.
 
 ---
 

@@ -1,16 +1,17 @@
-import Cube from "cubejs";
+// The client needs move mechanics only; solver initialization stays on the server.
+import Cube from "cubejs/lib/cube";
 
 import {
   CUBE_COLOR_META,
   DEFAULT_FACE_COLOR_BY_FACE,
   MOVE_FACE_LABELS,
-  SCAN_FACE_ORDER,
+  ENTRY_FACE_ORDER,
   SOLVER_FACE_ORDER,
 } from "@/lib/cube/constants";
 import { cubeColors, faceKeys } from "@/lib/cube/types";
 import type {
   CubeColor,
-  FaceCaptureMap,
+  FaceEntryMap,
   FaceColorMap,
   FaceKey,
 } from "@/lib/cube/types";
@@ -66,14 +67,38 @@ export function applyMoves(
   return parseFaceletString(cube.asString());
 }
 
+/** Build a playback timeline with one validation and one mutable cube instance. */
+export function buildMoveStates(
+  faces: Record<FaceKey, CubeColor[]>,
+  moves: string[],
+): Record<FaceKey, CubeColor[]>[] {
+  const initial = Object.fromEntries(
+    faceKeys.map((face) => [face, faces[face].slice()]),
+  ) as Record<FaceKey, CubeColor[]>;
+  const states = [initial];
+  if (moves.length === 0) return states;
+
+  const { errors, faceletString } = buildFaceletString(faces);
+  if (errors.length > 0) {
+    return Array.from({ length: moves.length + 1 }, () => initial);
+  }
+
+  const cube = Cube.fromString(faceletString);
+  for (const move of moves) {
+    if (move.trim()) cube.move(move);
+    states.push(parseFaceletString(cube.asString()));
+  }
+  return states;
+}
+
 export function createManualFaceDraft(face: FaceKey, existing?: CubeColor[]) {
   if (existing?.length === 9) {
     return existing.slice();
   }
 
-  // Start with the correct center color pre-filled, others need to be entered
+  // Prefill with the center color; the user matches the outer stickers to their cube.
   const centerColor = DEFAULT_FACE_COLOR_BY_FACE[face];
-  return Array.from({ length: 9 }, (_, i) => i === 4 ? centerColor : centerColor);
+  return Array.from({ length: 9 }, () => centerColor);
 }
 
 export function createSolvedCubeFaces() {
@@ -106,12 +131,12 @@ export function replaceStickerColor(
   );
 }
 
-export function getCompletedFaceCount(faces: FaceCaptureMap) {
-  return SCAN_FACE_ORDER.filter((face) => faces[face.key]?.colors.length === 9)
+export function getCompletedFaceCount(faces: FaceEntryMap) {
+  return ENTRY_FACE_ORDER.filter((face) => faces[face.key]?.colors.length === 9)
     .length;
 }
 
-export function getCapturedColorFaces(faces: FaceCaptureMap): FaceColorMap {
+export function getEnteredColorFaces(faces: FaceEntryMap): FaceColorMap {
   return Object.fromEntries(
     faceKeys
       .filter((face) => faces[face]?.colors.length === 9)
@@ -125,17 +150,17 @@ export function isCompleteFaceMap(
   return faceKeys.every((face) => faces[face]?.length === 9);
 }
 
-export function getNextScanFace(
-  faces: FaceCaptureMap,
+export function getNextEntryFace(
+  faces: FaceEntryMap,
   currentFace: FaceKey | null = null,
 ) {
   const startIndex =
     currentFace === null
       ? -1
-      : SCAN_FACE_ORDER.findIndex((face) => face.key === currentFace);
+      : ENTRY_FACE_ORDER.findIndex((face) => face.key === currentFace);
 
-  for (let index = startIndex + 1; index < SCAN_FACE_ORDER.length; index += 1) {
-    const nextFace = SCAN_FACE_ORDER[index];
+  for (let index = startIndex + 1; index < ENTRY_FACE_ORDER.length; index += 1) {
+    const nextFace = ENTRY_FACE_ORDER[index];
 
     if (!faces[nextFace.key]) {
       return nextFace.key;

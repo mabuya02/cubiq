@@ -13,19 +13,11 @@ export const faceKeys = ["F", "R", "B", "L", "U", "D"] as const;
 
 export type FaceKey = (typeof faceKeys)[number];
 
-export interface StickerDetection {
-  color: CubeColor;
-  confidence: number;
-  hex: string;
-}
-
-export interface FaceCapture {
+export interface FaceEntry {
   colors: CubeColor[];
-  stickers?: StickerDetection[];
-  imageDataUrl?: string;
 }
 
-export type FaceCaptureMap = Partial<Record<FaceKey, FaceCapture>>;
+export type FaceEntryMap = Partial<Record<FaceKey, FaceEntry>>;
 export type FaceColorMap = Partial<Record<FaceKey, CubeColor[]>>;
 
 export interface FaceConfig {

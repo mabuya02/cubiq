@@ -20,7 +20,7 @@ export function solveCubeFaces(faces: Record<FaceKey, CubeColor[]>): SolveRespon
   if (errors.length > 0) {
     return {
       ok: false,
-      message: "The scanned cube state is incomplete or inconsistent.",
+      message: "The entered cube state is incomplete or inconsistent.",
       validationErrors: errors,
       faceletString,
     };
@@ -31,7 +31,7 @@ export function solveCubeFaces(faces: Record<FaceKey, CubeColor[]>): SolveRespon
   if (validationErrors.length > 0) {
     return {
       ok: false,
-      message: "The scanned stickers do not make a solvable 3x3 cube.",
+      message: "The entered stickers do not make a solvable 3x3 cube.",
       validationErrors,
       faceletString,
     };
@@ -55,6 +55,13 @@ export function solveCubeFaces(faces: Record<FaceKey, CubeColor[]>): SolveRespon
       .trim()
       .split(/\s+/)
       .filter(Boolean);
+
+    // Never send a sequence unless it actually solves this exact input state.
+    const verification = cube.clone();
+    verification.move(moves.join(" "));
+    if (!verification.isSolved()) {
+      throw new Error("Solver returned an incomplete solution");
+    }
 
     return {
       ok: true,
@@ -99,7 +106,7 @@ function validateFaceletString(faceletString: string) {
 
   if (cornerTwist % 3 !== 0) {
     errors.push(
-      "The cube contains a twisted corner state. This usually means one scanned sticker is on the wrong face.",
+      "The cube contains a twisted corner state. This usually means one entered sticker is on the wrong face.",
     );
   }
 
@@ -113,7 +120,7 @@ function validateFaceletString(faceletString: string) {
 
   if (cube.cornerParity() !== cube.edgeParity()) {
     errors.push(
-      "The cube parity is impossible. Try rescanning one face and verify the face order was Front, Right, Back, Left, Up, Down.",
+      "The cube parity is impossible. Try checking one face and verify the face order was Front, Right, Back, Left, Up, Down.",
     );
   }
 

@@ -1,12 +1,12 @@
 import type { CubeColor, FaceConfig, FaceKey } from "@/lib/cube/types";
 
-export const SCAN_FACE_ORDER: FaceConfig[] = [
+export const ENTRY_FACE_ORDER: FaceConfig[] = [
   {
     key: "F",
     title: "Front face",
     shortTitle: "Front",
     badge: "1 / 6",
-    instruction: "Point the front face straight at the camera.",
+    instruction: "Hold the green-centered front face toward you, with white on top.",
     orientationHint: "Keep the top layer on top.",
   },
   {
@@ -30,15 +30,15 @@ export const SCAN_FACE_ORDER: FaceConfig[] = [
     title: "Left face",
     shortTitle: "Left",
     badge: "4 / 6",
-    instruction: "Turn once more until the left face is pointing at the camera.",
-    orientationHint: "Do not rotate the cube around the face you are scanning.",
+    instruction: "Turn once more until the left face is facing you.",
+    orientationHint: "Do not rotate the cube around the face you are entering.",
   },
   {
     key: "U",
     title: "Up face",
     shortTitle: "Up",
     badge: "5 / 6",
-    instruction: "Tilt the cube back so the top face looks directly at the camera.",
+    instruction: "Tilt the cube back so the top face faces you.",
     orientationHint: "Keep the front edge closest to you.",
   },
   {
@@ -46,10 +46,15 @@ export const SCAN_FACE_ORDER: FaceConfig[] = [
     title: "Down face",
     shortTitle: "Down",
     badge: "6 / 6",
-    instruction: "Tilt the cube forward so the bottom face looks directly at the camera.",
+    instruction: "Tilt the cube forward so the bottom face faces you.",
     orientationHint: "Keep the front edge closest to you.",
   },
 ];
+
+// Adjacent face at the top of each face-on entry grid.
+export const ENTRY_TOP_COLOR: Record<FaceKey, CubeColor> = {
+  F: "white", R: "white", B: "white", L: "white", U: "blue", D: "green",
+};
 
 export const SOLVER_FACE_ORDER: FaceKey[] = ["U", "R", "F", "D", "L", "B"];
 

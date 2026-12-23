@@ -1,10 +1,8 @@
 "use client";
 
-import Image from "next/image";
-import { type ReactNode, useCallback, useEffect, useState, useTransition } from "react";
+import { type ReactNode, useEffect, useMemo, useState, useSyncExternalStore, useTransition } from "react";
 
 import { AnimatedCube3D } from "@/components/animated-cube-3d";
-import { CameraScanner } from "@/components/camera-scanner";
 import { Cube3D } from "@/components/cube-3d";
 import { CubeFaceGrid } from "@/components/cube-face-grid";
 import { HeroCube } from "@/components/hero-cube";
@@ -12,59 +10,57 @@ import {
   CUBE_COLOR_META,
   DEFAULT_FACE_COLOR_BY_FACE,
   FACE_LABELS,
-  SCAN_FACE_ORDER,
+  ENTRY_FACE_ORDER,
+  ENTRY_TOP_COLOR,
 } from "@/lib/cube/constants";
 import { cn } from "@/lib/cn";
 import {
   applyMoves,
+  buildMoveStates,
   createManualFaceDraft,
   createSolvedCubeFaces,
   describeMove,
-  getCapturedColorFaces,
+  getEnteredColorFaces,
   getCubeColorCounts,
-  getNextScanFace,
+  getNextEntryFace,
   isCompleteFaceMap,
   replaceStickerColor,
   rotateFaceColors,
 } from "@/lib/cube/state";
 import type {
   CubeColor,
-  FaceCapture,
-  FaceCaptureMap,
+  FaceEntry,
+  FaceEntryMap,
   FaceColorMap,
   FaceKey,
   SolveResponse,
   SolveSuccess,
-  StickerDetection,
 } from "@/lib/cube/types";
 import { cubeColors, faceKeys } from "@/lib/cube/types";
 
 /* ── Stages ──────────────────────────────────────────── */
 
-type Stage = "start" | "scan" | "review" | "edit" | "solve" | "done";
+type Stage = "start" | "review" | "edit" | "solve" | "done";
 const EDITABLE_STICKER_SEQUENCE = [0, 1, 2, 3, 5, 6, 7, 8] as const;
 const DEMO_SCRAMBLE = ["R", "U", "R'", "U'", "F2", "L", "D'", "B2"] as const;
 
 const SESSION_STORAGE_KEY = "cubiq:session:v1";
 
 interface PersistedCubiqSession {
-  version: 1;
+  version: 2;
   stage: Stage;
-  faces: FaceCaptureMap;
-  activeScanFace: FaceKey;
+  faces: FaceEntryMap;
   editFace: FaceKey;
   editIndex: number;
   solveResult: SolveSuccess | null;
   solveMsg: string | null;
   solveErrors: string[];
   guideIndex: number;
-  manualMode: boolean;
 }
 
 function isStage(value: unknown): value is Stage {
   return (
     value === "start" ||
-    value === "scan" ||
     value === "review" ||
     value === "edit" ||
     value === "solve" ||
@@ -98,18 +94,6 @@ function getNextEditableStickerIndex(currentIndex: number) {
   ];
 }
 
-function getFirstReviewStickerIndex(stickers?: StickerDetection[]) {
-  if (!stickers?.length) {
-    return EDITABLE_STICKER_SEQUENCE[0];
-  }
-
-  const uncertainIndex = stickers.findIndex(
-    (sticker, index) => index !== 4 && sticker.confidence < 0.65,
-  );
-
-  return uncertainIndex === -1 ? EDITABLE_STICKER_SEQUENCE[0] : uncertainIndex;
-}
-
 function getSolveMoveMeta(move: string | undefined) {
   const face = move?.charAt(0);
   let moveFace: FaceKey = "F";
@@ -137,7 +121,7 @@ function getSolveMoveMeta(move: string | undefined) {
   };
 }
 
-function getPersistableFaces(faces: FaceCaptureMap): FaceCaptureMap {
+function getPersistableFaces(faces: FaceEntryMap): FaceEntryMap {
   return Object.fromEntries(
     faceKeys.flatMap((face) => {
       const colors = faces[face]?.colors;
@@ -145,12 +129,12 @@ function getPersistableFaces(faces: FaceCaptureMap): FaceCaptureMap {
         return [];
       }
 
-      return [[face, { colors: colors.slice() } satisfies FaceCapture]];
+      return [[face, { colors: colors.slice() } satisfies FaceEntry]];
     }),
-  ) as FaceCaptureMap;
+  ) as FaceEntryMap;
 }
 
-function parsePersistedFaces(value: unknown): FaceCaptureMap {
+function parsePersistedFaces(value: unknown): FaceEntryMap {
   if (!value || typeof value !== "object") {
     return {};
   }
@@ -172,9 +156,9 @@ function parsePersistedFaces(value: unknown): FaceCaptureMap {
         return [];
       }
 
-      return [[face, { colors: colors.slice() } satisfies FaceCapture]];
+      return [[face, { colors: colors.slice() } satisfies FaceEntry]];
     }),
-  ) as FaceCaptureMap;
+  ) as FaceEntryMap;
 }
 
 function parseSolveResult(value: unknown): SolveSuccess | null {
@@ -199,7 +183,7 @@ function parseSolveResult(value: unknown): SolveSuccess | null {
   };
 }
 
-function getFirstStoredFace(faces: FaceCaptureMap): FaceKey {
+function getFirstStoredFace(faces: FaceEntryMap): FaceKey {
   return faceKeys.find((face) => faces[face]?.colors.length === 9) ?? "F";
 }
 
@@ -216,27 +200,29 @@ function hasPersistedSessionData(session: PersistedCubiqSession) {
 function restoreSession(raw: string): PersistedCubiqSession | null {
   const parsed = JSON.parse(raw) as Record<string, unknown>;
 
-  if (parsed.version !== 1) {
+  if (parsed.version !== 1 && parsed.version !== 2) {
     return null;
   }
 
   const faces = parsePersistedFaces(parsed.faces);
-  const colorFaces = getCapturedColorFaces(faces);
+  const colorFaces = getEnteredColorFaces(faces);
   const allDone = isCompleteFaceMap(colorFaces);
-  const fallbackActiveScanFace = getNextScanFace(faces) ?? "F";
-  const activeScanFace = isFaceKey(parsed.activeScanFace)
-    ? parsed.activeScanFace
-    : fallbackActiveScanFace;
-  const editFace =
-    isFaceKey(parsed.editFace) && faces[parsed.editFace]
+  // Older camera sessions resume in the manual editor without losing colors.
+  const nextFace = getNextEntryFace(faces);
+  const editFace = parsed.stage === "scan"
+    ? (isFaceKey(parsed.activeScanFace) ? parsed.activeScanFace : nextFace ?? "F")
+    : isFaceKey(parsed.editFace) && faces[parsed.editFace]
       ? parsed.editFace
-      : getFirstStoredFace(faces);
+      : nextFace ?? getFirstStoredFace(faces);
   const editIndex =
     typeof parsed.editIndex === "number" && Number.isFinite(parsed.editIndex)
       ? clamp(Math.floor(parsed.editIndex), 0, 8)
       : 0;
-  const solveResult = parseSolveResult(parsed.solveResult);
-  const solveMsg = typeof parsed.solveMsg === "string" ? parsed.solveMsg : null;
+  const legacyOrientation = parsed.version === 1;
+  const solveResult = legacyOrientation ? null : parseSolveResult(parsed.solveResult);
+  const solveMsg = legacyOrientation
+    ? "The face orientation has been corrected. Please recheck all six faces against your cube before solving again."
+    : typeof parsed.solveMsg === "string" ? parsed.solveMsg : null;
   const solveErrors = Array.isArray(parsed.solveErrors)
     ? parsed.solveErrors.filter(
         (error): error is string => typeof error === "string",
@@ -251,48 +237,33 @@ function restoreSession(raw: string): PersistedCubiqSession | null {
         Math.max(solveResult.moves.length - 1, 0),
       )
     : 0;
-  const manualMode = typeof parsed.manualMode === "boolean"
-    ? parsed.manualMode
-    : false;
-
   let stage: Stage;
   if (!Object.keys(faces).length) {
     stage = "start";
-  } else if (!isStage(parsed.stage)) {
-    stage = allDone ? "review" : "scan";
+  } else if (!isStage(parsed.stage) || parsed.stage === "start") {
+    stage = allDone ? "review" : "edit";
+  } else if (parsed.stage === "solve" || parsed.stage === "done") {
+    stage = allDone && solveResult ? parsed.stage : allDone ? "review" : "edit";
   } else {
-    switch (parsed.stage) {
-      case "start":
-        stage = allDone ? "review" : "scan";
-        break;
-      case "scan":
-        stage = "scan";
-        break;
-      case "edit":
-        stage = faces[editFace] ? "edit" : allDone ? "review" : "scan";
-        break;
-      case "review":
-        stage = allDone ? "review" : "scan";
-        break;
-      case "solve":
-      case "done":
-        stage = allDone && solveResult ? parsed.stage : allDone ? "review" : "scan";
-        break;
-    }
+    stage = parsed.stage === "review" && !allDone ? "edit" : parsed.stage;
+  }
+
+  if (legacyOrientation && allDone) stage = "review";
+
+  if (stage === "edit" && !faces[editFace]) {
+    faces[editFace] = { colors: createManualFaceDraft(editFace) };
   }
 
   return {
-    version: 1,
+    version: 2,
     stage,
     faces,
-    activeScanFace,
     editFace,
     editIndex,
     solveResult,
     solveMsg,
     solveErrors,
     guideIndex,
-    manualMode,
   };
 }
 
@@ -301,8 +272,7 @@ function restoreSession(raw: string): PersistedCubiqSession | null {
 
 export function CubiqApp() {
   const [stage, setStage] = useState<Stage>("start");
-  const [faces, setFaces] = useState<FaceCaptureMap>({});
-  const [activeScanFace, setActiveScanFace] = useState<FaceKey>("F");
+  const [faces, setFaces] = useState<FaceEntryMap>({});
   const [editFace, setEditFace] = useState<FaceKey>("F");
   const [editIndex, setEditIndex] = useState(0);
   const [solveResult, setSolveResult] = useState<SolveSuccess | null>(null);
@@ -310,18 +280,13 @@ export function CubiqApp() {
   const [solveErrors, setSolveErrors] = useState<string[]>([]);
   const [isSolving, setIsSolving] = useState(false);
   const [guideIndex, setGuideIndex] = useState(0);
-  const [manualMode, setManualMode] = useState(false);
   const [hasRestoredSession, setHasRestoredSession] = useState(false);
   const [, startTransition] = useTransition();
 
-  const colorFaces = getCapturedColorFaces(faces);
+  const colorFaces = useMemo(() => getEnteredColorFaces(faces), [faces]);
   const allDone = isCompleteFaceMap(colorFaces);
   const moves = solveResult?.moves ?? [];
   const currentMove = moves[guideIndex];
-  const progressPct =
-    moves.length === 0
-      ? 100
-      : Math.round(((guideIndex + 1) / moves.length) * 100);
 
   useEffect(() => {
     try {
@@ -340,14 +305,12 @@ export function CubiqApp() {
 
       setStage(restored.stage);
       setFaces(restored.faces);
-      setActiveScanFace(restored.activeScanFace);
       setEditFace(restored.editFace);
       setEditIndex(restored.editIndex);
       setSolveResult(restored.solveResult);
       setSolveMsg(restored.solveMsg);
       setSolveErrors(restored.solveErrors);
       setGuideIndex(restored.guideIndex);
-      setManualMode(restored.manualMode);
     } catch {
       window.localStorage.removeItem(SESSION_STORAGE_KEY);
     } finally {
@@ -361,17 +324,15 @@ export function CubiqApp() {
     }
 
     const session: PersistedCubiqSession = {
-      version: 1,
+      version: 2,
       stage,
       faces: getPersistableFaces(faces),
-      activeScanFace,
       editFace,
       editIndex,
       solveResult,
       solveMsg,
       solveErrors,
       guideIndex,
-      manualMode,
     };
 
     try {
@@ -385,13 +346,11 @@ export function CubiqApp() {
       window.localStorage.removeItem(SESSION_STORAGE_KEY);
     }
   }, [
-    activeScanFace,
     editFace,
     editIndex,
     faces,
     guideIndex,
     hasRestoredSession,
-    manualMode,
     solveErrors,
     solveMsg,
     solveResult,
@@ -402,7 +361,6 @@ export function CubiqApp() {
 
   function startManualEntry() {
     const firstFace: FaceKey = "F";
-    setActiveScanFace(firstFace);
     setFaces({
       [firstFace]: { colors: createManualFaceDraft(firstFace) },
     });
@@ -412,7 +370,6 @@ export function CubiqApp() {
     setSolveMsg(null);
     setSolveErrors([]);
     setGuideIndex(0);
-    setManualMode(true);
     setStage("edit");
   }
 
@@ -420,86 +377,28 @@ export function CubiqApp() {
     const solvedFaces = createSolvedCubeFaces();
     const scrambledFaces = applyMoves(solvedFaces, [...DEMO_SCRAMBLE]);
     const demoFaces = Object.fromEntries(
-      faceKeys.map((face) => [face, { colors: scrambledFaces[face] } satisfies FaceCapture]),
-    ) as FaceCaptureMap;
+      faceKeys.map((face) => [face, { colors: scrambledFaces[face] } satisfies FaceEntry]),
+    ) as FaceEntryMap;
 
     setFaces(demoFaces);
-    setActiveScanFace("F");
     setEditFace("F");
     setEditIndex(0);
     setSolveResult(null);
     setSolveMsg(null);
     setSolveErrors([]);
     setGuideIndex(0);
-    setManualMode(false);
     setStage("review");
   }
 
-  const handleCapture = useCallback(
-    (colors: CubeColor[], imageDataUrl?: string, stickers?: StickerDetection[]) => {
-      setFaces((prev) => {
-        const nextFaces: FaceCaptureMap = {
-          ...prev,
-          [activeScanFace]: { colors, imageDataUrl, stickers },
-        };
-        const needsReview =
-          stickers?.some((sticker, index) => index !== 4 && sticker.confidence < 0.65) ??
-          false;
-
-        if (needsReview) {
-          setEditFace(activeScanFace);
-          setEditIndex(getFirstReviewStickerIndex(stickers));
-          setManualMode(false);
-          setStage("edit");
-          return nextFaces;
-        }
-
-        const nextFace =
-          getNextScanFace(nextFaces, activeScanFace) ??
-          getNextScanFace(nextFaces);
-
-        if (nextFace) {
-          setActiveScanFace(nextFace);
-        } else {
-          setTimeout(() => setStage("review"), 500);
-        }
-
-        return nextFaces;
-      });
-    },
-    [activeScanFace],
-  );
-
-  function handleManualEntry() {
-    const draft: FaceCapture = {
-      colors: createManualFaceDraft(
-        activeScanFace,
-        faces[activeScanFace]?.colors,
-      ),
-    };
-    setFaces((prev) => ({ ...prev, [activeScanFace]: draft }));
-    setEditFace(activeScanFace);
-    setEditIndex(0);
-    setManualMode(true);
-    setStage("edit");
-  }
-
   function acceptEdit() {
-    const nextFace =
-      getNextScanFace(faces, editFace) ?? getNextScanFace(faces);
+    const nextFace = getNextEntryFace(faces, editFace) ?? getNextEntryFace(faces);
     if (nextFace) {
-      setActiveScanFace(nextFace);
-      if (manualMode) {
-        // Stay in manual mode - create draft for next face
-        const draft: FaceCapture = {
-          colors: createManualFaceDraft(nextFace),
-        };
-        setFaces((prev) => ({ ...prev, [nextFace]: draft }));
-        setEditFace(nextFace);
-        setEditIndex(0);
-      } else {
-        setStage("scan");
-      }
+      setFaces((prev) => ({
+        ...prev,
+        [nextFace]: { colors: createManualFaceDraft(nextFace) },
+      }));
+      setEditFace(nextFace);
+      setEditIndex(0);
     } else {
       setStage("review");
     }
@@ -572,7 +471,6 @@ export function CubiqApp() {
     window.localStorage.removeItem(SESSION_STORAGE_KEY);
     setStage("start");
     setFaces({});
-    setActiveScanFace("F");
     setEditFace("F");
     setEditIndex(0);
     setSolveResult(null);
@@ -580,17 +478,16 @@ export function CubiqApp() {
     setSolveErrors([]);
     setIsSolving(false);
     setGuideIndex(0);
-    setManualMode(false);
   }
 
   /* ── Render ──────────────────────────────────────── */
 
   if (!hasRestoredSession) {
-    return <main className="flex min-h-[100dvh] flex-col overflow-x-hidden rubik-glow rubik-grid" />;
+    return <main className="app-shell min-h-[100dvh]" />;
   }
 
   return (
-    <main className="flex min-h-[100dvh] flex-col overflow-x-hidden rubik-glow rubik-grid">
+    <main className="app-shell flex min-h-[100dvh] flex-col overflow-x-hidden">
       {/* ── Header ─────────────────────────────────── */}
       <header className="flex shrink-0 items-center justify-between px-4 py-3 sm:px-6 lg:px-8">
         <button
@@ -612,23 +509,6 @@ export function CubiqApp() {
 
         {stage !== "start" && (
           <div className="flex items-center gap-3">
-            {stage === "scan" && (
-              <div className="flex items-center gap-1.5">
-                {SCAN_FACE_ORDER.map((f) => (
-                  <div
-                    key={f.key}
-                    className={cn(
-                      "w-2 h-2 rounded-full transition-all duration-300",
-                      f.key === activeScanFace
-                        ? "bg-[#f3c949] scale-125"
-                        : faces[f.key]
-                          ? "bg-white/50"
-                          : "bg-white/15",
-                    )}
-                  />
-                ))}
-              </div>
-            )}
             <button
               type="button"
               className="rounded-full border border-white/15 bg-white/5 px-3.5 py-1.5 text-xs font-semibold text-white/80 transition hover:bg-white/10 hover:text-white"
@@ -644,124 +524,20 @@ export function CubiqApp() {
       <div className="flex-1 min-h-0 flex flex-col px-4 pb-4 sm:px-6 sm:pb-5">
         {/* ── START ─────────────────────────────────── */}
         {stage === "start" && (
-          <div className="stage-enter flex min-h-full flex-col items-center justify-center gap-6 pt-14 pb-4 sm:gap-8 sm:pt-20 sm:pb-6">
-            <HeroCube
-              size={200}
-              className="scale-[0.72] sm:scale-[0.88] lg:scale-100"
-            />
-
-            <div
-              className="hero-fade-in w-full max-w-md px-2 text-center sm:px-0"
-              style={{ animationDelay: "1.6s" }}
-            >
-              <h1
-                className="ui-accent-text text-4xl font-extrabold tracking-tight sm:text-5xl"
-              >
-                Cubiq
-              </h1>
-              <p className="mt-3 text-sm leading-relaxed text-[#b0ada6] sm:text-base">
-                Take a photo of each face. Colors are read from those shots,
-                validated, and turned into a guided solve sequence.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              className="ui-accent-fill hero-fade-in w-full max-w-[17rem] rounded-full px-10 py-4 text-sm font-bold tracking-wide transition hover:scale-105 active:scale-100 sm:w-auto"
-              style={{ animationDelay: "2.0s" }}
-              onClick={startManualEntry}
-            >
-              Start capture
-            </button>
-
-            <button
-              type="button"
-              className="hero-fade-in w-full max-w-[17rem] rounded-full border border-white/15 bg-white/5 px-10 py-4 text-sm font-bold tracking-wide text-white/85 transition hover:bg-white/10 hover:text-white sm:w-auto"
-              style={{ animationDelay: "2.15s" }}
-              onClick={loadDemoCube}
-            >
-              Load demo cube
-            </button>
-
-            {/* Feature chips */}
-            {/* <div className="flex max-w-[22rem] flex-wrap justify-center gap-2 sm:max-w-sm">
-              {["Photo capture", "Color correction", "Step-by-step solve"].map(
-                (t, i) => (
-                  <span
-                    key={t}
-                    className="hero-fade-in rounded-full px-3 py-1.5 text-[0.65rem] font-semibold tracking-wide"
-                    style={{
-                      border: "1px solid rgba(255,255,255,0.12)",
-                      backgroundColor: "rgba(255,255,255,0.05)",
-                      color: "#c8c5bd",
-                      animationDelay: `${2.3 + i * 0.12}s`,
-                    }}
-                  >
-                    {t}
-                  </span>
-                ),
-              )}
-            </div> */}
-          </div>
-        )}
-
-        {/* ── SCAN ──────────────────────────────────── */}
-        {stage === "scan" && (
-          <div className="stage-enter flex-1 flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1.1fr)_minmax(300px,0.9fr)] lg:grid-rows-[1fr]">
-            {/* Camera */}
-            <CameraScanner
-              key={activeScanFace}
-              face={
-                SCAN_FACE_ORDER.find((f) => f.key === activeScanFace) ??
-                SCAN_FACE_ORDER[0]
-              }
-              onCapture={handleCapture}
-              onManualEntry={handleManualEntry}
-            />
-
-            {/* 3D Cube + info - hidden on mobile */}
-            <div className="hidden lg:flex flex-col items-center justify-center gap-5 rounded-2xl border border-white/8 bg-white/[0.02] p-4 sm:p-5">
-              <Cube3D
-                key={activeScanFace}
-                faces={colorFaces}
-                activeFace={activeScanFace}
-                size={180}
-              />
-
-              <div className="text-center">
-                <p className="text-lg font-bold text-white">
-                  {FACE_LABELS[activeScanFace]} face
-                </p>
-                <p className="mt-1 text-sm text-[#8a877f]">
-                  Center the {FACE_LABELS[activeScanFace].toLowerCase()} face
-                  and capture a photo
-                </p>
+          <section className="landing" aria-labelledby="landing-title">
+            <div className="landing-copy">
+              <h1 id="landing-title">A little help.<br /><span>Every turn.</span></h1>
+              <p>Match your cube’s colors. Follow the moves.<br className="hidden sm:block" /> Find your way back to solved.</p>
+              <div className="landing-actions">
+                <button type="button" className="button-primary" onClick={startManualEntry}>
+                  Enter cube colors <ArrowIcon />
+                </button>
+                <button type="button" className="button-text" onClick={loadDemoCube}>Try a demo</button>
               </div>
-
-              {/* Face progress pills */}
-              <div className="flex flex-wrap justify-center gap-1.5">
-                {SCAN_FACE_ORDER.map((f) => {
-                  const done = !!faces[f.key];
-                  const active = f.key === activeScanFace;
-                  return (
-                    <div
-                      key={f.key}
-                      className={cn(
-                        "rounded-full px-3 py-1 text-[0.65rem] font-bold tracking-wider uppercase transition-all duration-300",
-                        active
-                          ? "bg-[#f3c949] text-[#342606] scale-105"
-                          : done
-                            ? "bg-white/12 text-white/70"
-                            : "bg-white/[0.04] text-white/30",
-                      )}
-                    >
-                      {f.shortTitle}
-                    </div>
-                  );
-                })}
-              </div>
+              <p className="landing-note">Your cube, one face at a time.</p>
             </div>
-          </div>
+            <HeroCube size={240} />
+          </section>
         )}
 
         {/* ── REVIEW ────────────────────────────────── */}
@@ -789,12 +565,11 @@ export function CubiqApp() {
             onRotateFace={rotateEditFace}
             onDone={acceptEdit}
             allFaces={colorFaces}
-            imageDataUrl={faces[editFace]?.imageDataUrl}
-            capturedFaces={faces}
+            enteredFaces={faces}
             onSwitchFace={(f: FaceKey) => {
-              // Ensure the target face has a draft if not yet captured
+              // Ensure the target face has a draft if not yet entered
               if (!faces[f]) {
-                const draft: FaceCapture = { colors: createManualFaceDraft(f) };
+                const draft: FaceEntry = { colors: createManualFaceDraft(f) };
                 setFaces((prev) => ({ ...prev, [f]: draft }));
               }
               setEditFace(f);
@@ -810,7 +585,6 @@ export function CubiqApp() {
             moves={moves}
             currentMove={currentMove}
             guideIndex={guideIndex}
-            progressPct={progressPct}
             onPrevious={() => setGuideIndex((index) => Math.max(0, index - 1))}
             onNext={() => {
               if (guideIndex >= moves.length - 1) {
@@ -824,37 +598,17 @@ export function CubiqApp() {
 
         {/* ── DONE ──────────────────────────────────── */}
         {stage === "done" && (
-          <div className="stage-enter flex min-h-full w-full flex-col items-center justify-start gap-6 py-6 text-center sm:justify-center">
-            <Cube3D faces={colorFaces} size={200} className="w-full" />
-            <h2
-              className="ui-accent-text text-4xl font-extrabold tracking-tight sm:text-5xl"
-            >
-              {moves.length === 0 ? "Already solved!" : "Cube solved!"}
-            </h2>
-            <p className="max-w-sm px-2 text-base text-[#b0ada6]">
-              {moves.length === 0
-                ? "The scanned state was already solved — no moves needed."
-                : `Completed in ${moves.length} move${moves.length === 1 ? "" : "s"}. Nice work.`}
-            </p>
-            <div className="flex flex-wrap justify-center gap-3">
-              <button
-                type="button"
-                className="ui-accent-fill rounded-full px-8 py-3 text-sm font-bold transition hover:scale-105"
-                onClick={startManualEntry}
-              >
-                New cube
-              </button>
-              {moves.length > 0 && (
-                <button
-                  type="button"
-                  className="rounded-full border border-white/15 bg-white/5 px-6 py-3 text-sm font-semibold text-white/80 transition hover:bg-white/10"
-                  onClick={() => setStage("solve")}
-                >
-                  Review moves
-                </button>
-              )}
+          <section className="completion" aria-labelledby="completion-title">
+            <div className="completion-cube">
+              <Cube3D faces={isCompleteFaceMap(colorFaces) ? applyMoves(colorFaces, moves) : colorFaces} size={180} />
             </div>
-          </div>
+            <h1 id="completion-title">{moves.length === 0 ? "Already in order." : "Back in order."}</h1>
+            <p>{moves.length === 0 ? "Your cube is already solved." : `You’ve reached the end of your ${moves.length}-move solution.`}</p>
+            <div className="landing-actions">
+              <button type="button" className="button-primary" onClick={startManualEntry}>Solve another cube <ArrowIcon /></button>
+              {moves.length > 0 && <button type="button" className="button-text" onClick={() => { setGuideIndex(0); setStage("solve"); }}>Review moves</button>}
+            </div>
+          </section>
         )}
       </div>
     </main>
@@ -872,8 +626,7 @@ function EditStage({
   onRotateFace,
   onDone,
   allFaces,
-  imageDataUrl,
-  capturedFaces,
+  enteredFaces,
   onSwitchFace,
 }: {
   face: FaceKey;
@@ -884,13 +637,13 @@ function EditStage({
   onRotateFace: (dir: "cw" | "ccw") => void;
   onDone: () => void;
   allFaces: Partial<Record<FaceKey, CubeColor[]>>;
-  imageDataUrl?: string;
-  capturedFaces: FaceCaptureMap;
+  enteredFaces: FaceEntryMap;
   onSwitchFace: (face: FaceKey) => void;
 }) {
   const [isExiting, setIsExiting] = useState(false);
   const expectedCenterColor = DEFAULT_FACE_COLOR_BY_FACE[face];
   const expectedMeta = CUBE_COLOR_META[expectedCenterColor];
+  const topColor = CUBE_COLOR_META[ENTRY_TOP_COLOR[face]];
 
   // Real-time color count tracking
   const colorCounts = getCubeColorCounts(allFaces as FaceColorMap);
@@ -912,7 +665,7 @@ function EditStage({
         <div className="flex shrink-0 flex-col items-center gap-3">
           <Cube3D key={face} faces={allFaces} activeFace={face} size={140} className="w-full lg:scale-110" />
           <p className="max-w-[180px] text-center text-[10px] leading-tight text-white/50">
-            Hold your cube matching this orientation
+            View this face straight on when entering colors.
           </p>
         </div>
 
@@ -924,9 +677,9 @@ function EditStage({
 
         {/* Face navigation pills */}
         <div className="flex gap-1.5">
-          {SCAN_FACE_ORDER.map((f) => {
+          {ENTRY_FACE_ORDER.map((f) => {
             const isCurrent = f.key === face;
-            const isDone = !!capturedFaces[f.key]?.colors?.length;
+            const isDone = !!enteredFaces[f.key]?.colors?.length;
             const faceMeta = CUBE_COLOR_META[DEFAULT_FACE_COLOR_BY_FACE[f.key]];
             return (
               <button
@@ -958,6 +711,11 @@ function EditStage({
           })}
         </div>
 
+        <p className="max-w-sm text-center text-xs leading-relaxed text-white/60">
+          Select a sticker, then choose its color below. Match all eight outer
+          stickers to your cube; the center stays fixed.
+        </p>
+
         {/* Center color hint */}
         <div className="flex items-center gap-2 rounded-lg bg-white/5 px-3 py-2 text-xs text-white/70">
           <div
@@ -965,27 +723,18 @@ function EditStage({
             style={{ backgroundColor: expectedMeta.fill, border: `1px solid ${expectedMeta.border}` }}
           />
           <span>
-            Center sticker should be <strong className="text-white/90">{expectedMeta.label}</strong>
+            <strong className="text-white/90">{expectedMeta.label}</strong> center facing you
           </span>
         </div>
 
         <p className="max-w-[20rem] text-center text-[11px] leading-relaxed text-white/45">
-          If a face is turned the wrong way, rotate it here instead of recoloring every sticker.
+          Enter rows left to right, starting at the top. Keep the same front and top reference throughout.
         </p>
 
-        {imageDataUrl && (
-          <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/30">
-            <Image
-              src={imageDataUrl}
-              alt={`${FACE_LABELS[face]} face capture`}
-              width={176}
-              height={176}
-              unoptimized
-              className="h-32 w-32 object-cover sm:h-40 sm:w-40"
-            />
-          </div>
-        )}
-
+        <div className="entry-orientation">
+          <span className="entry-orientation-dot" style={{backgroundColor:topColor.fill}} />
+          {topColor.label} face along the top edge
+        </div>
         <CubeFaceGrid
           colors={colors}
           size="lg"
@@ -1060,12 +809,27 @@ function EditStage({
 
 /* ── Solve stage ─────────────────────────────────────── */
 
+const DESKTOP_QUERY = "(min-width: 640px)";
+
+function subscribeToDesktop(onChange: () => void) {
+  const query = window.matchMedia(DESKTOP_QUERY);
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
+}
+
+function getDesktopSnapshot() {
+  return window.matchMedia(DESKTOP_QUERY).matches;
+}
+
+function getServerDesktopSnapshot() {
+  return false;
+}
+
 function SolveStage({
   colorFaces,
   moves,
   currentMove,
   guideIndex,
-  progressPct,
   onPrevious,
   onNext,
 }: {
@@ -1073,173 +837,60 @@ function SolveStage({
   moves: string[];
   currentMove: string | undefined;
   guideIndex: number;
-  progressPct: number;
   onPrevious: () => void;
   onNext: () => void;
 }) {
   const moveMeta = getSolveMoveMeta(currentMove);
-  const doneMoves = guideIndex;
-  const remainingMoves = Math.max(moves.length - guideIndex - 1, 0);
   const isLastMove = guideIndex >= moves.length - 1;
   const [replayKey, setReplayKey] = useState(0);
+  const isDesktop = useSyncExternalStore(subscribeToDesktop, getDesktopSnapshot, getServerDesktopSnapshot);
+  const cubeStates = useMemo(() => buildMoveStates(colorFaces, moves), [colorFaces, moves]);
 
   return (
-    <div className="stage-enter flex min-h-[80dvh] sm:min-h-full w-full items-center justify-center py-4 sm:py-4 lg:py-6">
-      <div className="w-full max-w-4xl mx-auto">
-        <section
-          className="relative overflow-hidden rounded-[20px] sm:rounded-[30px] border border-white/10"
-          style={{
-            background:
-              "radial-gradient(circle at 20% 12%, rgba(243,201,73,0.10), rgba(10,12,19,0.97) 50%), linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.02))",
-            boxShadow: "0 32px 70px rgba(0, 0, 0, 0.28)",
-          }}
-        >
-          {/* Accent top line */}
-          <div
-            className="absolute inset-x-0 top-0 h-px"
-            style={{
-              background: `linear-gradient(90deg, transparent, ${moveMeta.accent.fill}, transparent)`,
-            }}
-          />
-
-          {/* Progress bar at top */}
-          <div className="h-1 bg-white/[0.06]">
-            <div
-              className="h-full transition-[width] duration-500"
-              style={{
-                width: `${progressPct}%`,
-                background: `linear-gradient(90deg, ${moveMeta.accent.border}, ${moveMeta.accent.fill})`,
-              }}
-            />
+    <section className="solve-workspace" aria-labelledby="solve-title">
+      <header className="solve-heading">
+        <h1 id="solve-title">One move at a time.</h1>
+        <span>Move <strong>{guideIndex + 1}</strong> / {moves.length}</span>
+      </header>
+      <progress className="solve-progress" value={guideIndex} max={moves.length} aria-label="Moves completed" />
+      <div className="solve-layout">
+        <div className="solve-visual">
+          <AnimatedCube3D key={`${guideIndex}:${replayKey}`} cubeStates={cubeStates} moves={moves} currentMoveIndex={guideIndex} size={isDesktop ? 230 : 175} />
+          <div className="solve-view-tools">
+            <span>Drag to inspect</span>
+            <button type="button" className="button-text" onClick={() => setReplayKey(key => key + 1)}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M4 9a8 8 0 1 1 0 6M4 4v5h5" /></svg>
+              Replay move
+            </button>
           </div>
-
-          <div className="p-4 sm:p-5 lg:p-6">
-            {/* Header row */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 sm:gap-3">
-                <p className="text-[0.65rem] sm:text-[0.68rem] font-bold uppercase tracking-[0.28em] sm:tracking-[0.34em] text-white/45">
-                  Move {guideIndex + 1} of {moves.length}
-                </p>
-                <div
-                  className="rounded-full px-2.5 py-1 text-[0.6rem] sm:text-xs font-semibold"
-                  style={{
-                    color: moveMeta.accent.ink,
-                    backgroundColor: `${moveMeta.accent.fill}1f`,
-                    border: `1px solid ${moveMeta.accent.border}66`,
-                  }}
-                >
-                  {progressPct}%
-                </div>
-              </div>
-              <div
-                className="rounded-full px-2.5 py-1 sm:px-3 sm:py-1.5 text-[0.6rem] sm:text-xs font-bold uppercase tracking-[0.18em] sm:tracking-[0.22em]"
-                style={{
-                  color: moveMeta.accent.ink,
-                  backgroundColor: `${moveMeta.accent.fill}e6`,
-                  border: `1px solid ${moveMeta.accent.border}`,
-                }}
-              >
-                {moveMeta.faceLabel} · {moveMeta.turnShort}
-              </div>
-            </div>
-
-            {/* Main content: cube + move info side by side on lg, stacked on mobile */}
-            <div className="mt-4 sm:mt-5 flex flex-col lg:flex-row lg:items-stretch lg:gap-6">
-              {/* Cube area */}
-              <div className="flex flex-col items-center justify-center lg:w-[45%] shrink-0">
-                <div className="sm:hidden w-full flex justify-center">
-                  <AnimatedCube3D
-                    key={`mobile-${replayKey}`}
-                    initialFaces={colorFaces}
-                    moves={moves}
-                    currentMoveIndex={guideIndex}
-                    size={140}
-                  />
-                </div>
-                <div className="hidden sm:flex w-full justify-center">
-                  <AnimatedCube3D
-                    key={`desktop-${replayKey}`}
-                    initialFaces={colorFaces}
-                    moves={moves}
-                    currentMoveIndex={guideIndex}
-                    size={180}
-                  />
-                </div>
-
-                {/* Replay button */}
-                <button
-                  type="button"
-                  className="mt-1 rounded-full border border-white/10 bg-white/[0.04] px-3.5 py-1.5 text-[0.65rem] sm:text-xs font-semibold text-white/60 transition hover:bg-white/[0.08] hover:text-white/80"
-                  onClick={() => setReplayKey((k) => k + 1)}
-                >
-                  ↻ Replay
-                </button>
-              </div>
-
-              {/* Move info area */}
-              <div className="mt-5 lg:mt-0 flex-1 flex flex-col min-w-0">
-                {/* Move notation */}
-                <p className="text-5xl font-black tracking-[-0.06em] text-white sm:text-6xl">
-                  {moveMeta.moveLabel}
-                </p>
-                <p className="mt-1.5 sm:mt-2 text-sm sm:text-base font-semibold text-white/84">
-                  {moveMeta.faceLabel} layer · {moveMeta.turnLabel}
-                </p>
-                <p className="mt-1.5 sm:mt-3 text-xs sm:text-sm leading-relaxed text-[#b9b5ae]">
-                  {describeMove(currentMove ?? "")}
-                </p>
-
-                {/* Stats row */}
-                <div className="mt-4 sm:mt-5 grid grid-cols-3 gap-2 sm:gap-2">
-                  {[
-                    { label: "Done", value: String(doneMoves) },
-                    { label: "Remaining", value: String(remainingMoves) },
-                    { label: "Next", value: isLastMove ? "✓" : moves[guideIndex + 1] ?? "—" },
-                  ].map((item) => (
-                    <div
-                      key={item.label}
-                      className="rounded-[12px] sm:rounded-[16px] border border-white/8 bg-white/[0.03] px-2.5 py-2 sm:px-3 sm:py-3"
-                    >
-                      <p className="text-[0.5rem] sm:text-[0.58rem] font-bold uppercase tracking-[0.18em] sm:tracking-[0.24em] text-white/35">
-                        {item.label}
-                      </p>
-                      <p className="mt-0.5 sm:mt-1 text-sm sm:text-lg font-semibold text-white">
-                        {item.value}
-                      </p>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Navigation buttons */}
-                <div className="mt-4 sm:mt-5 flex gap-2 sm:gap-3">
-                  <button
-                    type="button"
-                    className="flex-1 sm:flex-none rounded-full border border-white/12 bg-white/[0.04] px-4 py-2.5 sm:px-6 sm:py-3 text-xs sm:text-sm font-semibold text-white/82 transition hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-35"
-                    disabled={guideIndex === 0}
-                    onClick={onPrevious}
-                  >
-                    ← Previous
-                  </button>
-                  <button
-                    type="button"
-                    className="flex-1 sm:flex-none rounded-full px-5 py-2.5 sm:px-7 sm:py-3 text-xs sm:text-sm font-bold transition hover:brightness-105"
-                    style={{
-                      color: moveMeta.accent.ink,
-                      background: `linear-gradient(135deg, ${moveMeta.accent.fill}, #ffffff)`,
-                      boxShadow: `0 18px 42px ${moveMeta.accent.border}33`,
-                    }}
-                    onClick={onNext}
-                  >
-                    {isLastMove ? "Finish solve ✓" : "Next move →"}
-                  </button>
-                </div>
-              </div>
-            </div>
+        </div>
+        <div className="solve-instruction">
+          <div className="solve-move" aria-live="polite" aria-atomic="true">
+            <span className="solve-notation">{currentMove}</span>
+            <h2>{describeMove(currentMove ?? "")}</h2>
+            <p>Clockwise and counterclockwise are viewed straight at the <strong>{moveMeta.faceLabel.toLowerCase()}</strong> face.</p>
           </div>
-        </section>
+          <div className="solve-orientation">
+            <span><i style={{backgroundColor:CUBE_COLOR_META.white.fill}} />White center on top</span>
+            <span><i style={{backgroundColor:CUBE_COLOR_META.green.fill}} />Green center in front</span>
+            <p>Keep this hold between moves. Turn only the indicated layer.</p>
+          </div>
+          <div className="solve-navigation">
+            <button type="button" className="button-secondary" disabled={guideIndex === 0} onClick={onPrevious}>Previous</button>
+            <button type="button" className="button-primary" onClick={onNext}>{isLastMove ? "Finish solution" : "Next move"}<ArrowIcon /></button>
+          </div>
+          <p className="solve-next">{isLastMove ? "Last move. Bring it home." : `Up next: ${moves[guideIndex + 1]}`}</p>
+        </div>
       </div>
-    </div>
+      <ol className="solve-sequence" aria-label="Solution sequence">
+        {moves.map((move,index) => <li key={index} aria-current={index === guideIndex ? "step" : undefined} className={index < guideIndex ? "is-complete" : undefined}><span className="sr-only">Move {index+1}: </span>{move}</li>)}
+      </ol>
+    </section>
   );
+}
+
+function ArrowIcon() {
+  return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6" /></svg>;
 }
 
 /* ── Review stage with validation ────────────────────── */
@@ -1284,7 +935,7 @@ function ReviewStage({
 
       <div className="text-center max-w-sm">
         <p className="text-base font-semibold text-white">
-          All face photos captured
+          All six faces entered
         </p>
         <p className="mt-1 text-sm text-[#8a877f]">
           Tap any face on the cube to edit colors, or solve now.

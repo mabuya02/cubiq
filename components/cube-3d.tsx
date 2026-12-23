@@ -5,19 +5,6 @@ import { useRef, useState } from "react";
 import { CUBE_COLOR_META, DEFAULT_FACE_COLOR_BY_FACE } from "@/lib/cube/constants";
 import type { CubeColor, FaceColorMap, FaceKey } from "@/lib/cube/types";
 
-/**
- * Index mapping to align 3D cube display with the edit grid view.
- * Maps visual grid position (0-8) to data index.
- */
-const FACE_INDEX_MAP: Record<FaceKey, number[]> = {
-  F: [0, 1, 2, 3, 4, 5, 6, 7, 8], // No change
-  R: [2, 5, 8, 1, 4, 7, 0, 3, 6], // Rotate 90° CW
-  B: [8, 7, 6, 5, 4, 3, 2, 1, 0], // Rotate 180°
-  L: [6, 3, 0, 7, 4, 1, 8, 5, 2], // Rotate 90° CCW
-  U: [0, 1, 2, 3, 4, 5, 6, 7, 8], // No change
-  D: [0, 1, 2, 3, 4, 5, 6, 7, 8], // No change
-};
-
 interface Cube3DProps {
   faces: FaceColorMap;
   activeFace?: FaceKey | null;
@@ -39,9 +26,9 @@ function faceTransform(face: FaceKey, half: number): string {
     case "L":
       return `rotateY(-90deg) translateZ(${half}px)`;
     case "U":
-      return `rotateX(90deg) translateZ(${half}px) rotateZ(180deg)`;
+      return `rotateX(90deg) translateZ(${half}px)`;
     case "D":
-      return `rotateX(-90deg) translateZ(${half}px) rotateZ(180deg)`;
+      return `rotateX(-90deg) translateZ(${half}px)`;
   }
 }
 
@@ -80,7 +67,7 @@ export function Cube3D({
   /* ── Drag-to-rotate ─────────────────────────────── */
   const [drag, setDrag] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
-  const pointerRef = useRef({ down: false, startX: 0, startY: 0, baseX: 0, baseY: 0 });
+  const pointerRef = useRef({ down: false, startX: 0, startY: 0, baseX: 0, baseY: 0, moved: false });
 
   function onPointerDown(e: React.PointerEvent) {
     pointerRef.current = {
@@ -89,15 +76,17 @@ export function Cube3D({
       startY: e.clientY,
       baseX: drag.x,
       baseY: drag.y,
+      moved: false,
     };
     setIsDragging(true);
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
   }
 
   function onPointerMove(e: React.PointerEvent) {
     if (!pointerRef.current.down) return;
     const dx = e.clientX - pointerRef.current.startX;
     const dy = e.clientY - pointerRef.current.startY;
+    if (Math.abs(dx) + Math.abs(dy) > 5) pointerRef.current.moved = true;
     setDrag({
       x: pointerRef.current.baseX - dy * 0.4,
       y: pointerRef.current.baseY + dx * 0.4,
@@ -155,15 +144,16 @@ export function Cube3D({
               key={face}
               role={onFaceClick ? "button" : undefined}
               tabIndex={onFaceClick ? 0 : undefined}
+              aria-label={onFaceClick ? `Edit ${face} face` : undefined}
               onClick={(e) => {
                 // Only fire click if not dragging
-                if (Math.abs(drag.x) < 3 && Math.abs(drag.y) < 3) {
+                if (!pointerRef.current.moved) {
                   onFaceClick?.(face);
                 }
                 e.stopPropagation();
               }}
               onKeyDown={(e) => {
-                if (e.key === "Enter") onFaceClick?.(face);
+                if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onFaceClick?.(face); }
               }}
               style={{
                 position: "absolute",
@@ -185,8 +175,7 @@ export function Cube3D({
               }}
             >
               {Array.from({ length: 9 }, (_, visualIndex) => {
-                const indexMap = FACE_INDEX_MAP[face];
-                const dataIndex = indexMap[visualIndex];
+                const dataIndex = visualIndex;
                 const color: CubeColor | undefined = colors?.[dataIndex];
                 // Always show the center color (index 4) even if face not yet filled
                 const displayColor = color ?? (dataIndex === 4 ? DEFAULT_FACE_COLOR_BY_FACE[face] : undefined);

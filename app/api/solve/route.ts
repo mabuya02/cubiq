@@ -14,7 +14,7 @@ export async function POST(request: Request) {
         createFailure(
           "The solve request is missing one or more cube faces.",
           [
-            "Send the six scanned faces as 3x3 arrays using the keys F, R, B, L, U, and D.",
+            "Send the six entered faces as 3x3 arrays using the keys F, R, B, L, U, and D.",
           ],
         ),
         { status: 400 },

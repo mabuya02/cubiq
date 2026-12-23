@@ -26,3 +26,9 @@ declare module "cubejs" {
     edgeParity(): number;
   }
 }
+
+// cubejs exposes the same model without loading its solver extension.
+declare module "cubejs/lib/cube" {
+  import Cube from "cubejs";
+  export default Cube;
+}
