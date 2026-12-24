@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { cn } from "@/lib/cn";
 
 type Vec3 = readonly [number, number, number];
@@ -74,8 +74,6 @@ export function HeroCube({size = 240, className}: {size?: number; className?: st
   const rootRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<HTMLDivElement>(null);
   const cubieRefs = useRef<(HTMLDivElement | null)[]>([]);
-  const playbackRef = useRef<((paused: boolean) => void) | null>(null);
-  const [paused, setPaused] = useState(false);
   const cubieSize = size / 3.04;
   const unit = cubieSize * 1.02;
 
@@ -93,16 +91,14 @@ export function HeroCube({size = 240, className}: {size?: number; className?: st
     for (const animation of animations) animation.startTime = startTime;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let visible = true;
-    let userPaused = false;
     const sync = () => {
-      const shouldPause = userPaused || !visible || document.hidden || reducedMotion.matches;
+      const shouldPause = !visible || document.hidden || reducedMotion.matches;
       for (const animation of animations) {
         if (shouldPause) animation.pause();
         else animation.play();
         if (reducedMotion.matches) animation.currentTime = 0;
       }
     };
-    playbackRef.current = (value) => { userPaused = value; sync(); };
     const observer = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; sync(); });
     observer.observe(root);
     reducedMotion.addEventListener("change", sync);
@@ -113,11 +109,8 @@ export function HeroCube({size = 240, className}: {size?: number; className?: st
       reducedMotion.removeEventListener("change", sync);
       document.removeEventListener("visibilitychange", sync);
       animations.forEach(animation => animation.cancel());
-      playbackRef.current = null;
     };
   }, [unit]);
-
-  useEffect(() => { playbackRef.current?.(paused); }, [paused, unit]);
 
   return (
     <div ref={rootRef} className={cn("hero-object",className)}>
@@ -137,12 +130,6 @@ export function HeroCube({size = 240, className}: {size?: number; className?: st
           ))}
         </div>
       </div>
-      <button type="button" className="hero-motion-control" onClick={() => setPaused(value => !value)} aria-pressed={paused}>
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-          {paused ? <path d="m5 3 7 5-7 5V3Z" fill="currentColor" /> : <path d="M5 3v10M11 3v10" stroke="currentColor" strokeWidth="2" />}
-        </svg>
-        {paused ? "Play animation" : "Pause animation"}
-      </button>
     </div>
   );
 }

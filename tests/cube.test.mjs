@@ -1,9 +1,12 @@
-const { test } = require('node:test');
-const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const ts = require('typescript');
-const root = path.resolve(__dirname, '..');
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+import ts from 'typescript';
+const requirePackage = createRequire(import.meta.url);
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const cache = new Map();
 // Compile the real TS modules in-memory, including @/ aliases. No test-only
 // implementation of the grid, state conversion, or solver is substituted.
@@ -16,14 +19,14 @@ function load(relative) {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
     jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true,
   }});
-  const module = { exports: {} };
-  cache.set(file, module.exports);
+  const compiledModule = { exports: {} };
+  cache.set(file, compiledModule.exports);
   new Function('require', 'module', 'exports', outputText)(name => {
     // The server-only marker is enforced by Next, not Node's test process.
     if (name === 'server-only') return {};
-    return name.startsWith('@/') ? load(name.slice(2)) : require(name);
-  }, module, module.exports);
-  return module.exports;
+    return name.startsWith('@/') ? load(name.slice(2)) : requirePackage(name);
+  }, compiledModule, compiledModule.exports);
+  return compiledModule.exports;
 }
 const state = load('lib/cube/state');
 const geometry = load('lib/cube/geometry');
